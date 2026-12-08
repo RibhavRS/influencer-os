@@ -72,6 +72,10 @@ class FakeYouTube:
             "contains_synthetic_media": "true",
         }
 
+    def get_processing_status(self, video_id):
+        assert video_id == "aanyaShort001"
+        return {"processing_status": "succeeded", "upload_status": "processed"}
+
 
 def _make_job():
     db = SessionLocal()
@@ -132,7 +136,7 @@ def test_publishes_both_platforms_and_is_idempotent(monkeypatch):
         assert first["status"] == "PUBLISHED"
         assert first["instagram"]["status"] == "published"
         assert first["instagram"]["is_ai_generated"] is True
-        assert first["youtube"]["status"] == "uploaded"
+        assert first["youtube"]["status"] == "published"
         assert first["youtube"]["contains_synthetic_media"] is True
         assert instagram.created == 1
         assert instagram.published == 1
@@ -191,7 +195,7 @@ def test_instagram_processing_is_retried_without_reuploading_youtube(monkeypatch
         first = asyncio.run(workflow.publish_qc_approved_job(job_id, 1, db))
         assert first["status"] == "PUBLISHING"
         assert first["instagram"]["status"] == "awaiting_processing"
-        assert first["youtube"]["status"] == "uploaded"
+        assert first["youtube"]["status"] == "published"
         assert first["next_task"]["task_name"] == "publish-retry"
         assert youtube.uploads == 1
         assert instagram.published == 0
@@ -200,6 +204,7 @@ def test_instagram_processing_is_retried_without_reuploading_youtube(monkeypatch
         second = asyncio.run(workflow.publish_qc_approved_job(job_id, 2, db))
         assert second["status"] == "PUBLISHED"
         assert second["instagram"]["status"] == "published"
+        assert second["youtube"]["status"] == "published"
         assert youtube.uploads == 1
         assert instagram.created == 1
         assert instagram.published == 1
