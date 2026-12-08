@@ -10,7 +10,7 @@ InfluencerOS is cloud-only. No production task may depend on the owner's PC bein
 - Database: managed Neon Postgres.
 - Media storage: private Cloudflare R2 bucket with signed URLs and lifecycle cleanup.
 - Rendering: ephemeral Cloud Run worker/job running FFmpeg. No always-on GPU VM.
-- Video generation: asynchronous Replicate API adapter. Initial model candidate: alibaba/wan-3 at 480p, using Aanya's approved vertical reference image as the first frame.
+- Video generation: asynchronous Replicate API adapter. Initial model candidate: wan-video/wan-2.2-i2v-fast at 480p, vertical 9:16, with 5–7 second clips, using Aanya's approved vertical reference image as the first frame.
 - Publishing: Meta Graph API and YouTube Data API adapters, with publication receipts and idempotency stored in Postgres.
 - n8n: optional, not required for the first deployment. Avoid n8n Cloud because its Starter plan is above the current monthly target.
 
