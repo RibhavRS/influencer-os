@@ -111,7 +111,7 @@ def test_gemini_provider_generate_ideas_and_script_contract():
         assert request.headers["x-goog-api-key"] == "test-gemini-key"
         body = json.loads(request.content)
         assert body["generationConfig"]["responseMimeType"] == "application/json"
-        assert "responseJsonSchema" in body["generationConfig"]
+        assert "responseSchema" in body["generationConfig"]
         if call_count == 1:
             result = _idea_payload()
         else:
