@@ -16,10 +16,11 @@ from app.db import Base, engine, get_db
 from app.models import ContentJob, JobStatus
 from app.providers import ContentProviderError, get_content_provider
 from app.licensing import MusicLicenseRecord, validate_cross_platform_music
+from app.music_catalog import MusicCatalogueError, select_licensed_track
 from app.render import render_vertical_short_from_one_generated_scene
 from app.qc import quality_check
 from app.vertex_content_provider import VertexContentProvider
-from app.schemas import IdeaRequest, JobCreate, VideoGenerateRequest, VideoPollTask, RenderRequest
+from app.schemas import IdeaRequest, JobCreate, VideoGenerateRequest, VideoPollTask, VoiceoverTask, RenderTask, RenderRequest
 from app.security import require_cloud_scheduler_identity, require_cloud_task_identity, require_token
 from app.storage import ObjectStorage, ObjectStorageNotConfigured
 from app.video_providers import ReplicateVideoProvider
@@ -47,6 +48,20 @@ def enqueue_video_poll(job_id: str, attempt: int, delay_seconds: int = 20):
     if dispatcher is None:
         return None
     return dispatcher.enqueue_video_poll(job_id, attempt, delay_seconds)
+
+
+def enqueue_voiceover(job_id: str):
+    dispatcher = get_cloud_task_dispatcher()
+    if dispatcher is None:
+        return None
+    return dispatcher.enqueue_voiceover(job_id)
+
+
+def enqueue_render(job_id: str):
+    dispatcher = get_cloud_task_dispatcher()
+    if dispatcher is None:
+        return None
+    return dispatcher.enqueue_render(job_id)
 
 
 def get_tts_provider():
@@ -758,18 +773,43 @@ async def _process_video_poll(
             job.publish_receipts = receipts
 
     db.commit()
+
+    # Once the generated clip has been durably copied into R2, continue the
+    # pipeline via deterministic tasks. Each later stage is independently
+    # idempotent and has its own Cloud Tasks execution record.
+    next_stage = (
+        "cloud_task_scheduled" if should_retry and settings.cloud_tasks_enabled
+        else "poll_or_reconcile" if should_retry
+        else "terminal"
+    )
+    stage_task = None
+    if job.status == JobStatus.EDITING and settings.cloud_tasks_enabled:
+        voiceover_receipt = (job.publish_receipts or {}).get("voiceover") or {}
+        if voiceover_receipt.get("status") == "stored":
+            try:
+                stage_task = enqueue_render(job.id)
+                next_stage = "render_task_scheduled"
+            except Exception as exc:
+                job.error = f"Could not enqueue render task: {str(exc)[:400]}"
+                db.commit()
+                raise HTTPException(status_code=503, detail=job.error) from exc
+        else:
+            try:
+                stage_task = enqueue_voiceover(job.id)
+                next_stage = "voiceover_task_scheduled"
+            except Exception as exc:
+                job.error = f"Could not enqueue voiceover task: {str(exc)[:400]}"
+                db.commit()
+                raise HTTPException(status_code=503, detail=job.error) from exc
+
     return {
         "id": job.id,
         "status": job.status.value,
         "final_video_uri": job.final_video_uri,
         "video_generation": receipts["video_generation"],
+        "stage_task": stage_task,
         "error": job.error,
-        "next": (
-            "render_and_qc" if job.status == JobStatus.EDITING
-            else "cloud_task_scheduled" if should_retry and settings.cloud_tasks_enabled
-            else "poll_or_reconcile" if should_retry
-            else "terminal"
-        ),
+        "next": next_stage,
     }
 
 
@@ -784,6 +824,71 @@ async def poll_video_generation(job_id: str, db: Session = Depends(get_db)):
 )
 async def run_cloud_video_poll(payload: VideoPollTask, db: Session = Depends(get_db)):
     return await _process_video_poll(payload.job_id, db, payload.attempt)
+
+
+@app.post(
+    "/internal/tasks/voiceover",
+    dependencies=[Depends(require_cloud_task_identity)],
+)
+async def run_cloud_voiceover(payload: VoiceoverTask, db: Session = Depends(get_db)):
+    """Cloud Tasks callback: synthesize narration and schedule render after storage."""
+    result = await generate_voiceover(payload.job_id, db)
+    job = db.get(ContentJob, payload.job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    voiceover = (job.publish_receipts or {}).get("voiceover") or {}
+    if voiceover.get("status") != "stored":
+        raise HTTPException(status_code=503, detail="Voiceover is not durably stored yet.")
+    if not settings.music_catalogue_uri.startswith("s3://"):
+        job.error = "Voiceover is stored. Configure MUSIC_CATALOGUE_URI before rendering."
+        db.commit()
+        return {"id": job.id, "status": job.status.value, "next": "configure_music_catalogue"}
+    try:
+        task = enqueue_render(job.id)
+    except Exception as exc:
+        job.error = f"Voiceover is stored but render task could not be enqueued: {str(exc)[:400]}"
+        db.commit()
+        raise HTTPException(status_code=503, detail=job.error) from exc
+    return {"id": job.id, "status": job.status.value, "voiceover": result, "render_task": task, "next": "render"}
+
+@app.post(
+    "/internal/tasks/render",
+    dependencies=[Depends(require_cloud_task_identity)],
+)
+async def run_cloud_render(payload: RenderTask, db: Session = Depends(get_db)):
+    """Select a pre-licensed cross-platform music track, render and QC the master."""
+    if not settings.music_catalogue_uri.startswith("s3://"):
+        raise HTTPException(status_code=503, detail="MUSIC_CATALOGUE_URI is not configured.")
+    job = db.get(ContentJob, payload.job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    storage = ObjectStorage()
+    try:
+        _music_bytes, record = await asyncio.to_thread(
+            select_licensed_track, storage, settings.music_catalogue_uri, job.id
+        )
+    except MusicCatalogueError as exc:
+        job.error = f"Render is waiting for a valid cross-platform music licence: {str(exc)[:500]}"
+        db.commit()
+        raise HTTPException(status_code=503, detail=job.error) from exc
+    if not record.object_uri:
+        raise HTTPException(status_code=422, detail="Music catalogue item is missing its private object URI.")
+
+    from app.schemas import RenderRequest as RenderPayload
+    request = RenderPayload(
+        music_object_uri=record.object_uri,
+        track_id=record.track_id,
+        track_title=record.title,
+        source_url=record.source_url,
+        licence_url=record.licence_url,
+        permitted_platforms=sorted(record.permitted_platforms),
+        commercial_use_allowed=record.commercial_use_allowed,
+        attribution_required=record.attribution_required,
+        attribution_text=record.attribution_text,
+        valid_until=record.valid_until.isoformat() if record.valid_until else None,
+        evidence_uri=record.evidence_uri,
+    )
+    return await render_content_job(job.id, request, db)
 
 
 @app.post("/v1/jobs/{job_id}/render", dependencies=[Depends(require_token)])
