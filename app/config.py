@@ -21,12 +21,13 @@ class Settings(BaseSettings):
 
     llm_provider: str = "stub"
     llm_api_key: str = ""
-    llm_model: str = "gemini-3.8-flash"
+    llm_model: str = "gemini-2.5-flash-lite"
     llm_max_output_tokens: int = 1800
 
-    tts_provider: str = "stub"
-    tts_api_key: str = ""
-    tts_model: str = "gemini-3.8-flash-tts"
+    tts_provider: str = "vertex"
+    vertex_project: str = ""
+    vertex_location: str = "global"
+    tts_model: str = "gemini-3.8-flash-lite-tts"
     tts_voice: str = "Zephyr"
     tts_style: str = (
         "Warm, friendly, natural Indian English lifestyle storyteller; "
@@ -70,8 +71,8 @@ class Settings(BaseSettings):
                 raise ValueError("PUBLISH_ENABLED and DRY_RUN conflict.")
             if self.llm_provider != "gemini" or not self.llm_api_key:
                 raise ValueError("Production requires LLM_PROVIDER=gemini and LLM_API_KEY in the secret manager.")
-            if self.tts_provider != "gemini" or not (self.tts_api_key or self.llm_api_key):
-                raise ValueError("Production requires Gemini TTS and a Gemini API key in the secret manager.")
+            if self.tts_provider != "vertex" or not self.vertex_project:
+                raise ValueError("Production requires Vertex Gemini TTS and VERTEX_PROJECT.")
             if self.video_provider != "replicate" or not self.replicate_api_token:
                 raise ValueError("Production requires VIDEO_PROVIDER=replicate and REPLICATE_API_TOKEN.")
             if self.replicate_model != "wan-video/wan-2.2-i2v-fast":
