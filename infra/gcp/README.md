@@ -1,145 +1,177 @@
 # Google Cloud deployment — cloud-only staged rollout
 
-All production services run in Google Cloud and Cloudflare R2. Cloud Build handles container builds in the cloud; Cloud Run, Cloud Tasks and Cloud Scheduler handle runtime work. No local workstation is part of the production pipeline.
+This Terraform module provisions Google Cloud resources for InfluencerOS. Use Google Cloud Shell or another cloud-hosted Terraform runner. Do not build images, render media or run production orchestration on your personal PC.
 
-The rollout has six steps. Each step is separately controlled so the first deployment cannot accidentally generate paid video or publish to social accounts.
+The rollout has five controlled stages. Public publishing and the recurring daily schedule are separate opt-ins.
 
 ## Prerequisites
 
-- A GCP project with billing enabled and a low monthly budget alert.
-- Cloud Shell or another approved cloud-hosted Terraform runner.
-- Terraform 1.6 or later and Google Cloud Application Default Credentials.
-- A private Neon PostgreSQL database.
-- A private Cloudflare R2 bucket.
-- The private GitHub repository connected to Cloud Build.
-- Secret Manager secret IDs. Enter the secret values in Google Cloud Secret Manager, never in GitHub or Terraform files.
+- Google Cloud project with billing enabled and a budget alert.
+- Cloud Shell with Terraform >= 1.6 and Application Default Credentials.
+- Private Neon PostgreSQL and Cloudflare R2 accounts.
+- Secret Manager secret IDs (secret payloads are entered in Google Cloud Secret Manager, never committed to Git or copied into chat).
+- Aanya's approved master portrait in private R2.
+- Private GitHub repository connected to Cloud Build.
 
-## Step 0 — create remote Terraform state
+## Stage 0 — remote state and cloud foundation
 
-Create a dedicated private Cloud Storage bucket for Terraform state using Google Cloud Console. Enable object versioning and restrict access to the deployment administrators.
+Open Google Cloud Shell from the browser. Create a private, versioned GCS bucket for Terraform state:
 
-In Cloud Shell, initialize the GCS backend with that bucket:
+```bash
+export PROJECT_ID="YOUR_GCP_PROJECT_ID"
+export REGION="asia-south1"
+export TF_STATE_BUCKET="influencer-os-tfstate-${PROJECT_ID}"
 
-    cd infra/gcp
-    terraform init -backend-config="bucket=YOUR_TERRAFORM_STATE_BUCKET" -backend-config="prefix=influencer-os/gcp"
+gcloud config set project "$PROJECT_ID"
+gcloud storage buckets create "gs://$TF_STATE_BUCKET" \
+  --project="$PROJECT_ID" \
+  --location="$REGION" \
+  --uniform-bucket-level-access
+gcloud storage buckets update "gs://$TF_STATE_BUCKET" --versioning
+```
 
-The backend configuration lives in backend.tf. The state bucket must exist before terraform init.
+Create an untracked `infra/gcp/terraform.tfvars`:
 
-## Step 1 — bootstrap cloud resources only
+```hcl
+project_id               = "YOUR_GCP_PROJECT_ID"
+region                   = "asia-south1"
+deploy_service           = false
+enable_live_automation   = false
+enable_daily_scheduler   = false
+enable_public_publishing = false
+```
 
-Create a non-secret terraform.tfvars in Cloud Shell:
+Then initialize the GCS backend and apply the foundation:
 
-    project_id = "YOUR_GCP_PROJECT_ID"
-    region = "asia-south1"
-    deploy_service = false
-    enable_live_automation = false
-    enable_daily_scheduler = false
-    enable_public_publishing = false
+```bash
+cd infra/gcp
+terraform init \
+  -backend-config="bucket=$TF_STATE_BUCKET" \
+  -backend-config="prefix=influencer-os/prod"
+terraform fmt -recursive
+terraform validate
+terraform plan -out=tfplan
+terraform apply tfplan
+```
 
-Then run:
+This enables required Google APIs and creates Artifact Registry, the Cloud Tasks queue and runtime/task/scheduler service accounts. It does not deploy Cloud Run or create the recurring Scheduler job.
 
-    terraform fmt -check -recursive
-    terraform validate
-    terraform plan -out=tfplan
-    terraform apply tfplan
+## Build the container in Cloud Build
 
-This step enables Google APIs and creates Artifact Registry, Cloud Tasks queue and the runtime/task/scheduler service accounts. It does not deploy the API, activate the daily scheduler, generate content or publish anything.
+Connect private repository `RibhavRS/influencer-os` to Cloud Build in Google Cloud Console. Create a trigger for branch `main` using the repository-root `cloudbuild.yaml`.
 
-## Step 2 — configure cloud container build
+Grant the trigger's build service account `roles/artifactregistry.writer` on the `influencer-os` Artifact Registry repository. Run the trigger. Cloud Build builds the Docker image and pushes a commit-tagged image:
 
-Create a Cloud Build trigger from the GitHub repository:
-1. In Google Cloud Console, connect RibhavRS/influencer-os to Cloud Build.
-2. Create a trigger for the main branch.
-3. Set the build configuration file to cloudbuild.yaml in the repository root.
-4. Grant the trigger's build service account roles/artifactregistry.writer on the project or the influencer-os Artifact Registry repository.
-5. Run the trigger and confirm that the image is pushed successfully.
+```text
+asia-south1-docker.pkg.dev/YOUR_GCP_PROJECT_ID/influencer-os/influencer-os:COMMIT_SHA
+```
 
-The output image URI has this form:
+No local Docker daemon is required.
 
-    asia-south1-docker.pkg.dev/YOUR_GCP_PROJECT_ID/influencer-os/influencer-os:COMMIT_SHA
+## Stage 1 — deploy the API in stub mode
 
-Cloud Build runs in Google Cloud; a local Docker daemon is not needed.
+Create Secret Manager secrets and versions for:
 
-## Step 3 — deploy the API in stub mode
+- `DATABASE_URL`: Neon PostgreSQL connection string.
+- `API_BEARER_TOKEN`: a unique random secret of at least 32 characters.
 
-Create these Secret Manager secrets and add versions:
-- influencer-os-database-url: Neon PostgreSQL connection string.
-- influencer-os-api-bearer-token: long random token of at least 32 characters.
+Update the untracked `terraform.tfvars`:
 
-Update terraform.tfvars with:
+```hcl
+deploy_service = true
+image_uri = "asia-south1-docker.pkg.dev/YOUR_GCP_PROJECT_ID/influencer-os/influencer-os:COMMIT_SHA"
 
-    deploy_service = true
-    image_uri = "asia-south1-docker.pkg.dev/YOUR_GCP_PROJECT_ID/influencer-os/influencer-os:COMMIT_SHA"
+# Optional: allow only your Google identity to invoke the private API for smoke tests.
+# Leave blank to keep the service private to Cloud Tasks and Scheduler identities.
+api_invoker_member = "user:YOUR_GOOGLE_ACCOUNT_EMAIL"
 
-    secret_env_bindings = {
-      DATABASE_URL = "influencer-os-database-url"
-      API_BEARER_TOKEN = "influencer-os-api-bearer-token"
-    }
+secret_env_bindings = {
+  DATABASE_URL     = "influencer-os-database-url"
+  API_BEARER_TOKEN = "influencer-os-api-bearer-token"
+}
+```
 
-Keep enable_live_automation=false, enable_daily_scheduler=false and enable_public_publishing=false. Review the Terraform plan and apply it. The API deploys in staging mode with stub providers and no recurring schedule.
+Keep `enable_live_automation=false`, `enable_daily_scheduler=false` and `enable_public_publishing=false`. Review the plan and apply. The service deploys with stub providers, dry-run publishing and no recurring content generation.
 
-Save the output cloud_run_service_url.
+Save the Terraform output `cloud_run_service_url`.
 
-## Step 4 — enable live generation and Cloud Tasks
+## Stage 2 — enable live generation and Cloud Tasks, not the daily schedule
 
-Before enabling live automation:
-- Upload Aanya's approved master portrait to private R2.
-- Create Secret Manager secrets with versions for REPLICATE_API_TOKEN, OBJECT_STORAGE_ACCESS_KEY and OBJECT_STORAGE_SECRET_KEY.
-- Set a provider-side hard spending limit for Replicate.
-- Keep the generated-scene reserve at five seconds and 480p.
+Before this stage, upload Aanya's approved portrait to private R2, create Secret Manager versions for the Replicate token and R2 access/secret keys, and set a provider-side Replicate spending cap.
 
-Update terraform.tfvars:
+Update `terraform.tfvars`:
 
-    service_base_url = "CLOUD_RUN_SERVICE_URL_FROM_STEP_3"
-    enable_live_automation = true
-    enable_daily_scheduler = false
-    enable_public_publishing = false
-    r2_endpoint = "https://YOUR_ACCOUNT_ID.r2.cloudflarestorage.com"
-    r2_bucket = "influenceros"
-    aanya_reference_object_uri = "s3://influenceros/aanya/references/aanya-master.jpg"
+```hcl
+service_base_url         = "CLOUD_RUN_SERVICE_URL_FROM_STAGE_1"
+enable_live_automation   = true
+enable_daily_scheduler   = false
+enable_public_publishing = false
 
-    secret_env_bindings = {
-      DATABASE_URL = "influencer-os-database-url"
-      API_BEARER_TOKEN = "influencer-os-api-bearer-token"
-      REPLICATE_API_TOKEN = "influencer-os-replicate-token"
-      OBJECT_STORAGE_ACCESS_KEY = "influencer-os-r2-access-key"
-      OBJECT_STORAGE_SECRET_KEY = "influencer-os-r2-secret-key"
-    }
+r2_endpoint = "https://YOUR_ACCOUNT_ID.r2.cloudflarestorage.com"
+r2_bucket = "influenceros"
+aanya_reference_object_uri = "s3://influenceros/aanya/references/aanya-master.jpg"
 
-Review the plan and apply it. This switches script/video/voiceover/render integrations to their configured providers and enables authenticated Cloud Tasks callbacks. The recurring scheduler and social publishing remain off. Run controlled cloud tests for idea/script creation, generation, voiceover, caption burn-in, music rights and QC.
+secret_env_bindings = {
+  DATABASE_URL              = "influencer-os-database-url"
+  API_BEARER_TOKEN          = "influencer-os-api-bearer-token"
+  REPLICATE_API_TOKEN       = "influencer-os-replicate-token"
+  OBJECT_STORAGE_ACCESS_KEY = "influencer-os-r2-access-key"
+  OBJECT_STORAGE_SECRET_KEY = "influencer-os-r2-secret-key"
+}
+```
 
-## Step 5 — enable the daily production schedule
+Review the plan and apply. Vertex/Replicate and Cloud Tasks become active, but the Scheduler remains off and no platform publishing is allowed.
 
-Only after the manual cloud pipeline passes end-to-end, set:
+Run one controlled end-to-end job from Cloud Shell using the API bearer secret from Secret Manager and your optional Cloud Run invoker identity. Verify a single five-second generation, private R2 handoff, Zephyr narration, audio-timed captions, original procedural music, FFmpeg render receipt and QC result.
 
-    enable_daily_scheduler = true
+## Stage 3 — one controlled publishing test
 
-The scheduler starts the daily Aanya idea/script/video workflow at 9:00 AM Asia/Kolkata. The public-publishing flag remains false, so the system will create content but will not post it.
+Do not enable this until the final MP4 passes QC, its receipt proves captions were burned in, and the music provenance/licence covers both destinations.
 
-## Step 6 — enable automatic social publishing
+Create Secret Manager secrets and versions for:
 
-Only after a controlled publishing test and confirmation of each platform's disclosure:
-- Create Secret Manager secrets with versions for META_IG_USER_ID, META_ACCESS_TOKEN, YOUTUBE_CLIENT_ID, YOUTUBE_CLIENT_SECRET and YOUTUBE_REFRESH_TOKEN.
-- Add their secret IDs to secret_env_bindings.
-- Set enable_public_publishing=true.
-- Keep youtube_privacy_status=unlisted for the initial controlled YouTube test. Change it to public only after verification.
+- `META_IG_USER_ID`
+- `META_ACCESS_TOKEN`
+- `YOUTUBE_CLIENT_ID`
+- `YOUTUBE_CLIENT_SECRET`
+- `YOUTUBE_REFRESH_TOKEN`
 
-The first Instagram publishing test will create a real Reel on the connected account; Instagram does not offer an unlisted Reels visibility mode through this API. Treat that first test as a live post and use a controlled test asset.
+Add those names to `secret_env_bindings`, then set:
+
+```hcl
+enable_public_publishing = true
+enable_daily_scheduler  = false
+youtube_privacy_status  = "unlisted"
+```
+
+This turns on automatic publishing for QC-passed jobs, but does not create a daily trigger. Instagram's API publication may be visible on the connected test account; use an appropriate test account for this controlled check. YouTube remains unlisted. Verify both URLs, AI disclosures, processing completion and duplicate-safe retry behaviour.
+
+## Stage 4 — enable daily publishing
+
+After the controlled test succeeds on both platforms, set:
+
+```hcl
+enable_public_publishing = true
+enable_daily_scheduler  = true
+youtube_privacy_status  = "public"
+```
+
+Review the plan and apply. This creates the 9 AM `Asia/Kolkata` Cloud Scheduler job and enables automatic publishing of QC-passed videos to both platforms.
 
 ## Outputs
 
-- cloud_run_service_url
-- Artifact Registry repository ID
-- Runtime, Cloud Tasks callback and Scheduler service account emails
+- `cloud_run_service_url` (null until `deploy_service=true`)
+- Artifact Registry repository
+- Runtime, Cloud Tasks callback and Scheduler service-account emails
 - Cloud Tasks queue name
-- Daily Scheduler job name (null until enable_daily_scheduler=true)
+- Daily Scheduler job name (null until `enable_daily_scheduler=true`)
 
-## Cost and safety
+## Safety and operating limits
 
-- Cloud Run scales to zero and the maximum instance count defaults to one.
-- The current render API performs FFmpeg work in the API container. Move it to a dedicated Cloud Run Job/worker before increasing concurrency or throughput.
-- Wan 2.2 I2V Fast is pinned to one five-second 480p generated scene per Short. Set provider-side spend caps and GCP billing alerts; application estimates are not a billing guarantee.
-- The application uses original procedural music by default. Catalogue music requires a verified licence covering Instagram, YouTube and commercial use.
-- Public publishing is a separate explicit switch and is false by default.
-- Terraform does not delete Neon data, R2 objects or Secret Manager payloads when the stack is destroyed.
-- Review IAM and billing before every apply.
+- Cloud Run scales to zero and defaults to one maximum instance. FFmpeg currently runs in the Cloud Run task handler; move it to a dedicated worker before increasing concurrency.
+- One five-second Wan 2.2 480p generated scene is budget-reserved per Short. Configure provider spend caps and GCP budget alerts.
+- Terraform maps environment names to existing Secret Manager secret IDs; it does not create secret payloads.
+- Cloud Run remains private. The optional `api_invoker_member` grants one Google principal access; do not grant `allUsers`.
+- Keep `terraform.tfvars`, state, plan files and credentials out of Git. GCS state bucket should remain private and versioned.
+- Destroying this stack does not delete Neon data, R2 objects, GCS state or Secret Manager secret payloads.
+- INR 1,000/month is a target, not a guarantee for all live workloads, retry patterns or hosting fees.
