@@ -41,7 +41,6 @@ class ReplicateWan3Provider:
         return {
             "Authorization": f"Bearer {self.api_token}",
             "Content-Type": "application/json",
-            "Prefer": "wait=1",
         }
 
     async def submit(
