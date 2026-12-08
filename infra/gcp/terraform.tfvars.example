@@ -1,0 +1,38 @@
+# Copy to terraform.tfvars (this file is git-ignored). Never put secret values here.
+project_id = "REPLACE_WITH_GOOGLE_CLOUD_PROJECT_ID"
+region     = "asia-south1"
+service_name = "influencer-os-api"
+
+# Phase 0: foundation only. No Cloud Run service, paid providers or scheduler.
+image_uri                = ""
+deploy_service           = false
+enable_live_automation   = false
+enable_public_publishing = false
+service_base_url         = ""
+
+r2_endpoint = "https://REPLACE_WITH_CLOUDFLARE_ACCOUNT_ID.r2.cloudflarestorage.com"
+r2_bucket   = "influenceros"
+aanya_reference_object_uri = "s3://influenceros/aanya/references/aanya-master.jpg"
+
+# These are existing Secret Manager SECRET IDS, never the secret values.
+# Create the secrets in Google Secret Manager before deploy_service=true.
+secret_env_bindings = {
+  DATABASE_URL     = "influenceros-database-url"
+  API_BEARER_TOKEN = "influenceros-api-bearer-token"
+  # Add these only when enable_live_automation=true:
+  # REPLICATE_API_TOKEN       = "influenceros-replicate-api-token"
+  # OBJECT_STORAGE_ACCESS_KEY = "influenceros-r2-access-key"
+  # OBJECT_STORAGE_SECRET_KEY = "influenceros-r2-secret-key"
+  # Add these only when enable_public_publishing=true:
+  # META_IG_USER_ID       = "influenceros-meta-ig-user-id"
+  # META_ACCESS_TOKEN     = "influenceros-meta-access-token"
+  # YOUTUBE_CLIENT_ID     = "influenceros-youtube-client-id"
+  # YOUTUBE_CLIENT_SECRET = "influenceros-youtube-client-secret"
+  # YOUTUBE_REFRESH_TOKEN = "influenceros-youtube-refresh-token"
+}
+
+scheduler_cron = "0 9 * * *"
+cloud_run_max_instances = 1
+cloud_run_cpu = "1"
+cloud_run_memory = "2Gi"
+youtube_privacy_status = "unlisted"
