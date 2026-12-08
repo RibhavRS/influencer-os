@@ -1,6 +1,6 @@
+import asyncio
 from datetime import datetime, timezone
 from uuid import uuid4
-import asyncio
 
 from fastapi import Depends, FastAPI, HTTPException
 from sqlalchemy import func, select
@@ -12,11 +12,11 @@ from app.models import ContentJob, JobStatus
 from app.providers import StubScriptProvider
 from app.schemas import JobCreate, VideoGenerateRequest
 from app.security import require_token
+from app.storage import ObjectStorage, ObjectStorageNotConfigured
 from app.video_providers import ReplicateVideoProvider
-from app.storage import ObjectStorage
 
 Base.metadata.create_all(bind=engine)
-app = FastAPI(title="InfluencerOS API", version="0.4.0")
+app = FastAPI(title="InfluencerOS API", version="0.5.0")
 script_provider = StubScriptProvider()
 
 
@@ -145,6 +145,12 @@ async def generate_video(
             detail="Video provider is not configured. No paid generation request was submitted.",
         )
 
+    # Preflight private storage before making a billable generation request.
+    try:
+        ObjectStorage()
+    except ObjectStorageNotConfigured as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
     num_frames = payload.duration_seconds * 16 + 1
     # Save intent before the paid provider call. A timeout is ambiguous; it
     # must be reconciled before any retry can submit another paid prediction.
@@ -196,59 +202,73 @@ async def poll_video_generation(job_id: str, db: Session = Depends(get_db)):
     job = db.get(ContentJob, job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
+
     receipts = dict(job.publish_receipts or {})
     previous = receipts.get("video_generation")
-    if not previous or not previous.get("poll_url"):
+    if not previous:
         raise HTTPException(
             status_code=409,
             detail="No video generation prediction exists for this job.",
         )
 
-    provider = get_video_provider()
-    if provider is None:
-        raise HTTPException(
-            status_code=503,
-            detail="Configured video provider is unavailable.",
-        )
-
-    try:
-        result = await provider.poll(previous["poll_url"])
-    except Exception as exc:
-        raise HTTPException(
-            status_code=502,
-            detail=f"Video provider polling failed: {exc}",
-        ) from exc
+    # A provider may have succeeded while the R2 copy failed. Reuse the stored
+    # output URL on retry rather than polling or submitting another prediction.
+    if previous.get("status") == "succeeded" and previous.get("output_url"):
+        result = previous
+    else:
+        if not previous.get("poll_url"):
+            raise HTTPException(
+                status_code=409,
+                detail="Prediction ID is missing; reconciliation is required before retry.",
+            )
+        provider = get_video_provider()
+        if provider is None:
+            raise HTTPException(
+                status_code=503,
+                detail="Configured video provider is unavailable.",
+            )
+        try:
+            result = await provider.poll(previous["poll_url"])
+        except Exception as exc:
+            raise HTTPException(
+                status_code=502,
+                detail=f"Video provider polling failed: {exc}",
+            ) from exc
 
     updated = {**previous, **result}
     receipts["video_generation"] = updated
     job.publish_receipts = receipts
 
     if result["status"] == "succeeded":
-        if not result.get("output_url"):
+        if updated.get("stored_uri"):
+            job.final_video_uri = updated["stored_uri"]
+            job.status = JobStatus.EDITING
+            job.error = None
+        elif not updated.get("output_url"):
             job.status = JobStatus.FAILED
             job.error = "Video provider reported success without a usable output URL."
         else:
-            # Replicate output links are temporary. Copy into private R2 storage
-            # before moving out of GENERATING; use a deterministic key so a retry
-            # cannot create duplicate objects.
             try:
                 storage = ObjectStorage()
-                object_uri = await asyncio.to_thread(
+                stored_uri = await asyncio.to_thread(
                     storage.copy_remote_video,
-                    result["output_url"],
-                    f"jobs/{job.id}/generated-scene.mp4",
+                    updated["output_url"],
+                    f"jobs/{job.id}/scene-01.mp4",
                 )
-            except Exception as exc:
-                job.status = JobStatus.GENERATING
-                job.error = f"Generated clip awaits private storage copy: {str(exc)[:500]}"
-                updated["storage_status"] = "pending"
-            else:
-                updated["storage_uri"] = object_uri
-                job.final_video_uri = object_uri
+                updated["stored_uri"] = stored_uri
+                # Do not retain the time-limited Replicate output URL after a
+                # durable private copy has been verified by the object store.
+                updated["output_url"] = None
+                receipts["video_generation"] = updated
+                job.publish_receipts = receipts
+                job.final_video_uri = stored_uri
                 job.status = JobStatus.EDITING
                 job.error = None
-            receipts["video_generation"] = updated
-            job.publish_receipts = receipts
+            except Exception as exc:
+                # Keep the temporary URL only to permit a bounded storage retry.
+                # The app does not submit another paid generation for this job.
+                job.status = JobStatus.STORAGE_PENDING
+                job.error = f"Generated clip awaits private storage: {str(exc)[:500]}"
     elif result["status"] in {"failed", "canceled"}:
         job.status = JobStatus.FAILED
         job.error = str(
@@ -261,10 +281,9 @@ async def poll_video_generation(job_id: str, db: Session = Depends(get_db)):
     return {
         "id": job.id,
         "status": job.status.value,
-        "video_generation": updated,
-        "next": "store_render_and_qc"
-        if job.status == JobStatus.EDITING
-        else "poll_or_reconcile",
+        "final_video_uri": job.final_video_uri,
+        "video_generation": receipts["video_generation"],
+        "next": "render_and_qc" if job.status == JobStatus.EDITING else "poll_or_reconcile",
     }
 
 
