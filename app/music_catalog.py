@@ -52,6 +52,7 @@ def select_licensed_track(
                 attribution_text=item.get("attribution_text"),
                 valid_until=date.fromisoformat(expires) if expires else None,
                 evidence_uri=str(item["evidence_uri"]),
+                object_uri=str(item["object_uri"]),
             )
             object_uri = str(item["object_uri"])
             if not object_uri.startswith("s3://"):
