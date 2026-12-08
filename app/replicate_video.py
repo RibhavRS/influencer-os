@@ -135,3 +135,81 @@ class ReplicateWan3Provider:
                 if isinstance(value, str) and value.startswith("https://"):
                     return value
         return None
+
+
+
+class ReplicateWan22I2VFastProvider(ReplicateWan3Provider):
+    """Low-cost image-to-video adapter for Wan 2.2 I2V Fast.
+
+    Replicate bills this model per output video at 480p. It requires one
+    provider-accessible starting image; use a short-lived signed URL from
+    private object storage rather than a public permanent asset URL.
+    """
+
+    MODEL = "wan-video/wan-2.2-i2v-fast"
+
+    def __init__(
+        self,
+        api_token: str,
+        resolution: str = "480p",
+        timeout_seconds: float = 45.0,
+        transport: httpx.AsyncBaseTransport | None = None,
+        frames_per_second: int = 16,
+        go_fast: bool = True,
+        sample_shift: int = 12,
+    ) -> None:
+        if resolution not in {"480p", "720p"}:
+            raise ValueError("Wan 2.2 I2V Fast supports 480p or 720p in this adapter")
+        if not 5 <= frames_per_second <= 30:
+            raise ValueError("frames_per_second must be between 5 and 30")
+        super().__init__(
+            api_token=api_token,
+            model=self.MODEL,
+            resolution=resolution,
+            timeout_seconds=timeout_seconds,
+            transport=transport,
+        )
+        self.frames_per_second = frames_per_second
+        self.go_fast = go_fast
+        self.sample_shift = sample_shift
+
+    async def submit(
+        self,
+        prompt: str,
+        duration_seconds: float = 5.0,
+        reference_image_url: str | None = None,
+        negative_prompt: str = "",
+        last_image_url: str | None = None,
+    ) -> dict[str, Any]:
+        if not prompt or not prompt.strip():
+            raise ValueError("prompt is required")
+        if not reference_image_url or not reference_image_url.startswith("https://"):
+            raise ValueError("Wan 2.2 I2V Fast requires an HTTPS starting image URL")
+        if not 5.0 <= duration_seconds <= 7.5:
+            raise ValueError("Wan 2.2 I2V Fast duration must be between 5 and 7.5 seconds")
+        if last_image_url and not last_image_url.startswith("https://"):
+            raise ValueError("last_image_url must be an HTTPS URL")
+
+        num_frames = max(81, min(121, round(duration_seconds * self.frames_per_second)))
+        model_input: dict[str, Any] = {
+            "image": reference_image_url,
+            "prompt": prompt.strip(),
+            "go_fast": self.go_fast,
+            "num_frames": num_frames,
+            "resolution": self.resolution,
+            "sample_shift": self.sample_shift,
+            "frames_per_second": self.frames_per_second,
+            "interpolate_output": False,
+        }
+        if last_image_url:
+            model_input["last_image"] = last_image_url
+
+        model_owner, model_name = self.MODEL.split("/", maxsplit=1)
+        endpoint = f"{self.BASE_URL}/models/{model_owner}/{model_name}/predictions"
+        async with httpx.AsyncClient(
+            timeout=self.timeout_seconds, transport=self.transport
+        ) as client:
+            response = await client.post(
+                endpoint, headers=self._headers(), json={"input": model_input}
+            )
+        return self._normalize_response(response)
