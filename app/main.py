@@ -283,6 +283,7 @@ async def poll_video_generation(job_id: str, db: Session = Depends(get_db)):
         "status": job.status.value,
         "final_video_uri": job.final_video_uri,
         "video_generation": receipts["video_generation"],
+        "error": job.error,
         "next": "render_and_qc" if job.status == JobStatus.EDITING else "poll_or_reconcile",
     }
 
