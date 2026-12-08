@@ -36,7 +36,11 @@ def _idea_payload():
 def _script_payload():
     return {
         "hook": "POV: you found a little pause in the day",
-        "voiceover": "Aanya finds a cosy cafe corner and slows down for a little while.",
+        "voiceover": "Aanya finds a cosy cafe corner. She takes a little pause.",
+        "voiceover_segments": [
+            "Aanya finds a cosy cafe corner.",
+            "She takes a little pause.",
+        ],
         "scenes": [
             {
                 "scene_number": 1,
