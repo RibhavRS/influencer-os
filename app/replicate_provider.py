@@ -1,10 +1,4 @@
-"""Replicate video-generation adapter for the cloud worker.
-
-Default model: wan-video/wan-2.2-i2v-fast.
-The provider is asynchronous: persist the prediction ID and poll it later.
-Do not expose a Replicate output URL as durable storage; copy it to the
-configured private object store before the prediction file expires.
-"""
+"""Asynchronous Replicate image-to-video adapter for Aanya's short scenes."""
 from __future__ import annotations
 
 from typing import Any
@@ -19,22 +13,32 @@ class ReplicateProviderError(RuntimeError):
 class ReplicateWanI2V:
     BASE_URL = "https://api.replicate.com/v1"
 
-    def __init__(self, api_token: str, model: str = "wan-video/wan-2.2-i2v-fast"):
+    def __init__(
+        self,
+        api_token: str,
+        model: str = "wan-video/wan-2.2-i2v-fast",
+        resolution: str = "480p",
+    ):
         if not api_token:
             raise ValueError("Replicate API token is required")
-        if "/" not in model:
+        if model.count("/") != 1:
             raise ValueError("Replicate model must be owner/name")
+        if resolution not in {"480p", "720p"}:
+            raise ValueError("Resolution must be 480p or 720p")
         self.api_token = api_token
         self.model = model
+        self.resolution = resolution
 
     def _headers(self) -> dict[str, str]:
         return {
             "Authorization": f"Bearer {self.api_token}",
             "Content-Type": "application/json",
+            "Prefer": "wait=5",
+            "Cancel-After": "5m",
         }
 
-    @staticmethod
     def build_input(
+        self,
         image_url: str,
         prompt: str,
         duration_seconds: int = 5,
@@ -44,17 +48,21 @@ class ReplicateWanI2V:
             raise ValueError("Reference image must be an HTTPS URL")
         if not prompt.strip():
             raise ValueError("Prompt cannot be empty")
-        if not 5 <= duration_seconds <= 30:
-            raise ValueError("Wan 2.2 I2V Fast supports 5–30 second clips")
-        # This model runs at 16 fps; round to a frame count aligned to 16 fps.
+        if not 5 <= duration_seconds <= 7:
+            raise ValueError("Wan 2.2 I2V Fast supports 5–7 second clips in this pipeline")
         num_frames = duration_seconds * 16 + 1
+        if not 81 <= num_frames <= 121:
+            raise ValueError("Generated frame count is outside the model schema")
         payload: dict[str, Any] = {
             "image": image_url,
             "prompt": prompt,
             "go_fast": True,
             "num_frames": num_frames,
+            "resolution": self.resolution,
+            "aspect_ratio": "9:16",
             "frames_per_second": 16,
             "interpolate_output": False,
+            "sample_shift": 12,
         }
         if seed is not None:
             payload["seed"] = seed
@@ -68,15 +76,12 @@ class ReplicateWanI2V:
         seed: int | None = None,
     ) -> dict[str, Any]:
         url = f"{self.BASE_URL}/models/{self.model}/predictions"
-        body = {
-            "input": self.build_input(image_url, prompt, duration_seconds, seed)
-        }
+        body = {"input": self.build_input(image_url, prompt, duration_seconds, seed)}
         async with httpx.AsyncClient(timeout=45) as client:
             response = await client.post(url, headers=self._headers(), json=body)
         if response.is_error:
             raise ReplicateProviderError(
-                f"Replicate create prediction failed ({response.status_code}): "
-                f"{response.text[:1000]}"
+                f"Replicate create prediction failed ({response.status_code}): {response.text[:1000]}"
             )
         data = response.json()
         if not data.get("id"):
@@ -91,8 +96,7 @@ class ReplicateWanI2V:
             response = await client.get(url, headers=self._headers())
         if response.is_error:
             raise ReplicateProviderError(
-                f"Replicate get prediction failed ({response.status_code}): "
-                f"{response.text[:1000]}"
+                f"Replicate get prediction failed ({response.status_code}): {response.text[:1000]}"
             )
         return response.json()
 
