@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     llm_provider: str = "stub"
     llm_api_key: str = ""
     llm_model: str = "gemini-2.5-flash-lite"
+    vertex_text_model: str = "gemini-3.8-flash"
     llm_max_output_tokens: int = 1800
 
     tts_provider: str = "stub"
@@ -122,7 +123,7 @@ class Settings(BaseSettings):
                 self.object_storage_secret_key,
             )):
                 raise ValueError("Private R2/S3 storage is required for video generation.")
-        if self.cloud_tasks_enabled or live_automation_requested:
+        if self.video_provider == "replicate" or live_automation_requested or self.cloud_tasks_enabled:
             if not all((
                 self.cloud_tasks_project,
                 self.cloud_tasks_location,
