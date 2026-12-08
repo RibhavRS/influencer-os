@@ -16,9 +16,9 @@ The private repository contains a working Phase 1 API foundation with mocked-pro
 - Replicate Wan 2.2 I2V Fast adapter at 480p, asynchronous submit/poll, output storage in private R2, duplicate protection and storage recovery.
 - Cloud Tasks polling with deterministic task IDs, OIDC identity checks and bounded retries.
 - Vertex Gemini TTS with Zephyr voice, phrase-level audio assembly and duration-aligned SRT caption generation; WAV and SRT assets are stored privately in R2.
-- FFmpeg render helper that burns SRT captions into pixels and writes a hash-linked render receipt.
-- FFprobe QC helper that rejects missing/mismatched caption receipts, wrong dimensions, invalid duration or missing audio.
-- Cross-platform music licence validation primitive requiring explicit Instagram + YouTube rights, commercial use and stored evidence.
+- FFmpeg render helper and `/v1/jobs/{job_id}/render` API create a 15-second three-shot master from one generated video clip plus two extracted-frame motion shots, burn SRT captions into pixels and write a hash-linked render receipt.
+- Render API fetches source video, Zephyr WAV, SRT, music and licence evidence from private R2; checks cross-platform Instagram + YouTube rights and commercial use before rendering.
+- FFprobe QC rejects missing/mismatched caption receipts, wrong dimensions, invalid duration or missing audio. Final MP4 and render receipt are persisted to private R2; job advances to `QC_PASSED` only after QC.
 - Docker image, cloud configuration/security checks, and GitHub Actions CI.
 
 Latest verified CI on main: **60 tests passed** (mocked API responses only; no billable generation or social publishing is performed by CI).
@@ -26,8 +26,8 @@ Latest verified CI on main: **60 tests passed** (mocked API responses only; no b
 ### Still required before public daily publishing
 
 - Live trend-source integration and analytics feedback. Current ideation explicitly reports that it did not query a live trend feed.
-- Complete render-worker orchestration that downloads source clip, voiceover, SRT and licensed music from R2, runs FFmpeg/QC, and writes the final MP4 back to R2. Render/QC primitives exist; the production worker/queue handoff is not complete.
-- A curated music catalogue with licence/evidence records for both Instagram and YouTube. The system will block a track that lacks these rights.
+- Move CPU-heavy final rendering from the synchronous API request into a dedicated Cloud Run Job/Cloud Tasks worker with bounded retries and reconciliation. The current render endpoint runs inside the API container and is a functional integration stage, not yet the final scalable worker topology.
+- A curated, selectable music catalogue with pre-verified licence/evidence records for both Instagram and YouTube. The render API currently accepts a per-job track and its licence record; it blocks a track that lacks these rights.
 - Meta Instagram Reels and YouTube Shorts publisher adapters, AI-disclosure metadata, per-platform idempotency, upload-status reconciliation and analytics ingestion.
 - Cloud Run, Cloud Tasks and Cloud Scheduler provisioning, managed PostgreSQL, R2 bucket, secrets and IAM.
 - End-to-end validation with the actual cloud project and external provider credentials.
