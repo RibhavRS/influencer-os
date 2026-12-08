@@ -23,7 +23,7 @@ class ReplicateVideoProvider:
     ) -> None:
         if not api_token or len(api_token.strip()) < 10:
             raise ValueError("A valid REPLICATE_API_TOKEN is required.")
-        if not re.fullmatch(r"[a-z0-9-]+/[a-z0-9-]+", model):
+        if not re.fullmatch(r"[a-z0-9.-]+/[a-z0-9.-]+", model):
             raise ValueError("Replicate model must use owner/name format.")
         if resolution not in {"480p", "720p"}:
             raise ValueError("Resolution must be 480p or 720p.")
@@ -97,7 +97,6 @@ class ReplicateVideoProvider:
         }
 
     async def poll(self, poll_url: str) -> dict[str, Any]:
-        # Prevent an untrusted URL from being used as an authenticated target.
         parsed = httpx.URL(poll_url)
         if parsed.scheme != "https" or parsed.host != "api.replicate.com":
             raise ValueError("Prediction poll URL must be on api.replicate.com over HTTPS.")
