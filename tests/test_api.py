@@ -45,7 +45,7 @@ def test_generation_budget_cannot_be_understated_by_caller():
     payload = {
         "idea": "Aanya explores a quiet book cafe",
         "idempotency_key": str(uuid4()),
-        "estimated_generation_seconds": 0,
+        "estimated_generation_seconds": 5,
     }
     response = client.post("/v1/jobs", json=payload, headers=AUTH)
     assert response.status_code == 422
