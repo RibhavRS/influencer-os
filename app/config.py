@@ -19,12 +19,14 @@ class Settings(BaseSettings):
     replicate_model: str = "wan-video/wan-2.2-i2v-fast"
     replicate_resolution: str = "480p"
 
+    # Gemini 3.1 Flash-Lite is the supported, cost-efficient default for scripts.
     llm_provider: str = "stub"
     llm_api_key: str = ""
-    llm_model: str = "gemini-2.5-flash-lite"
-    vertex_text_model: str = "gemini-3.8-flash"
+    llm_model: str = "gemini-3.1-flash-lite"
+    vertex_text_model: str = "gemini-3.1-flash-lite"
     llm_max_output_tokens: int = 1800
 
+    # Vertex AI TTS uses Cloud Run Application Default Credentials (no API key).
     tts_provider: str = "stub"
     vertex_project: str = ""
     vertex_location: str = "global"
@@ -33,7 +35,7 @@ class Settings(BaseSettings):
     tts_style: str = (
         "Warm, friendly, natural Indian English lifestyle storyteller; "
         "relaxed pacing, clear pronunciation and lightly playful energy. "
-        "Read the exact text; do not add or paraphrase words."
+        "Read the exact text; do not add, omit or paraphrase words."
     )
 
     object_storage_endpoint: str = ""
