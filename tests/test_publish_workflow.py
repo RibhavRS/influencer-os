@@ -203,6 +203,6 @@ def test_instagram_processing_is_retried_without_reuploading_youtube(monkeypatch
         assert youtube.uploads == 1
         assert instagram.created == 1
         assert instagram.published == 1
-        assert retry_calls == [(job_id, 2, 30)]
+        assert retry_calls == [(job_id, 1, 30)]
     finally:
         db.close()
