@@ -129,3 +129,9 @@ variable "cloud_run_memory" {
   type    = string
   default = "2Gi"
 }
+
+variable "enable_public_publishing" {
+  description = "Enable public Instagram and YouTube publishing only after all production gates pass."
+  type        = bool
+  default     = false
+}
