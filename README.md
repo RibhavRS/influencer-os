@@ -1,62 +1,62 @@
 # InfluencerOS — cloud-first creator automation
 
-InfluencerOS is the cloud production system for Aanya Sharma, a fictional AI-generated lifestyle creator. The target flow is: daily idea selection → script → reference-image video generation → Zephyr voiceover → timed captions + original music → render/QC → Instagram Reels + YouTube Shorts → analytics.
+InfluencerOS is the cloud production system for Aanya Sharma, a fictional AI-generated lifestyle creator.
 
-## Current state
+Target flow: daily content ideas → script → one reference-image video scene → Zephyr voiceover → timed captions + original/licensed music → FFmpeg render/QC → Instagram Reels + YouTube Shorts → analytics.
 
-The private repository contains the Phase 1 application and the tested publishing orchestration. **It is not deployed to a cloud account and cannot publish until infrastructure and provider credentials are configured.** All runtime components are designed for cloud execution; no local PC or local n8n process is required.
+## Current status
 
-### Implemented in code
+The private repository contains a substantial Phase 1 implementation with mocked-provider CI. **It is not deployed to a cloud project and public auto-publishing is still disabled.** All runtime services are designed for cloud deployment; no user's PC is required.
 
-- FastAPI API, bearer authentication, SQLAlchemy content jobs and explicit lifecycle state tracking.
-- Asia/Kolkata daily scheduler endpoint with idempotency keyed by local calendar date.
-- AI idea and structured script generation through Gemini/Vertex adapters, with deterministic stubs for CI. The API explicitly reports that live trend research is not yet included.
-- Replicate Wan 2.2 I2V Fast, pinned to 480p and a single five-second reference-image scene per daily video. Asynchronous submit/poll, prediction reconciliation and private R2 storage.
-- Google Cloud Tasks with deterministic task IDs, OIDC callback verification, bounded retries and duplicate task handling.
-- Vertex Gemini 3.8 Flash-Lite TTS using the Zephyr voice. Narration is synthesized phrase-by-phrase; WAV and SRT files are saved in private R2. SRT timing is calculated from actual audio-segment durations.
-- FFmpeg render path creates a 15-second vertical three-shot master: one generated five-second clip plus two moving still shots from frames of that same clip. This respects the one-generated-video-scene budget.
-- Subtitles are burned into the video pixels. A render receipt records subtitle-filter application, cue count and output SHA-256; FFprobe QC validates the receipt against the exact final MP4, dimensions, duration and audio stream.
-- Original procedural ambient music is synthesized in code without third-party recordings or samples. The music WAV, SHA-256 provenance and project usage grant are saved to private R2. An optional external catalogue path separately validates cross-platform licence evidence.
-- QC-passed masters automatically enqueue a separate publishing stage only when `PUBLISH_ENABLED=true` and `DRY_RUN=false`.
-- Instagram Reels publisher creates/polls/publishes containers, obtains the permalink and includes the AI-generated content flag.
-- YouTube Shorts publisher uploads the final MP4, declares synthetic media, polls YouTube processing status and stores the resulting URL.
-- Per-platform publishing receipts, idempotent intent records, safe retries and manual-reconciliation states prevent blind duplicate uploads after ambiguous outcomes.
-- Docker image, production configuration validation, Cloud Scheduler/Tasks OIDC guards and GitHub Actions CI.
+### Implemented in code and covered by tests
 
-### Verified
+- FastAPI API, bearer authentication, SQLAlchemy content jobs, durable status/receipt records and idempotency.
+- Daily scheduler OIDC entrypoint: \`POST /internal/scheduler/daily-content\`, using Asia/Kolkata date keys and a monthly generation reserve.
+- Structured Gemini/Vertex idea and script provider; deterministic stub for CI.
+- Script validation and phrase-level narration segments, with exactly one budgeted five-second video generation scene per Short.
+- Replicate Wan 2.2 I2V Fast adapter at 480p, asynchronous submit/poll, reference-image input, private R2 output storage, duplicate protection and storage recovery.
+- Cloud Tasks polling with deterministic task IDs, OIDC identity checks, bounded retries and asynchronous voiceover/render/publish dispatch.
+- Vertex Gemini TTS with Zephyr voice; phrase-level audio assembly and duration-aligned SRT captions stored privately in R2.
+- FFmpeg render helper and \`/v1/jobs/{job_id}/render\` API create a 15-second three-shot vertical master from one generated video clip plus two extracted-frame motion shots. Captions are burned into video pixels, narration/music are mixed, and a hash-linked render receipt is written.
+- Music stage defaults to original procedural oscillator-generated instrumental audio (no third-party samples/recordings); optional catalogue music is accepted only with explicit cross-platform and commercial-use licence evidence.
+- Render/QC validates source video, voiceover, SRT, music and licence evidence; FFprobe checks dimensions/duration/audio and the render receipt confirms caption burn-in. Final MP4 and receipt are persisted to private R2; job advances to \`QC_PASSED\` only after passing QC.
+- Instagram Reels and YouTube Shorts publisher adapters plus Cloud Tasks orchestration after QC. Instagram AI label and YouTube synthetic-media disclosure are included. Each destination has its own publication receipt and status polling.
+- Publishing workflow guards against duplicate posts. Ambiguous irreversible upload outcomes are marked for reconciliation instead of blindly retrying. Processing still in progress on one platform can continue polling without re-uploading a completed/ambiguous upload on the other.
+- Docker image, cloud configuration/security checks, production gates and GitHub Actions CI.
 
-GitHub-hosted CI runs the full mocked test suite. The latest verified successful run is [workflow run #236](https://github.com/RibhavRS/influencer-os/actions/runs/48129832928). Tests mock provider/platform APIs: CI does not spend credits, contact Meta/YouTube, or upload real content.
+Latest verified CI on main: **79 tests passed** in GitHub Actions run [#236](https://github.com/RibhavRS/influencer-os/actions/runs/48129832928). These are mocked-provider tests; CI does not make billable model calls or publish to social accounts.
 
-### Still required before unattended daily production
+### Still required before unattended public daily publishing
 
-1. Provision Google Cloud Run, Cloud Tasks, Cloud Scheduler, service accounts/IAM, Secret Manager and billing alerts.
-2. Provision Neon PostgreSQL and a private Cloudflare R2 bucket; upload Aanya's approved master reference portrait to the configured object URI.
-3. Configure Replicate, Vertex AI, R2, Meta Instagram and YouTube OAuth credentials in cloud secret/config storage. No secrets belong in Git or chat.
-4. Deploy the API and configure Cloud Scheduler in `Asia/Kolkata`; enable daily scheduling only after a real low-cost generation and render test.
-5. Run a private/unlisted or otherwise controlled end-to-end publish test with the real platform accounts, then verify both post URLs and disclosure labels before switching to public auto-publishing.
-6. Add a live trend data source and analytics feedback loop. Current ideation does not claim to query a live trend feed.
-7. Move FFmpeg rendering from the API request process into a dedicated ephemeral render worker as a scaling improvement; the current render callback performs the render in the Cloud Run service.
+- Provision Cloud Run services, Cloud Tasks queue, Cloud Scheduler job, managed PostgreSQL, private R2 bucket, IAM/service accounts and Secret Manager values.
+- Deploy the API and move CPU-heavy FFmpeg rendering into a dedicated Cloud Run Job/worker (the current render endpoint runs the render in the API container; this is a functional integration stage, not the final scalable worker topology).
+- Store Aanya's approved master reference image in private R2 and test identity consistency on real generated clips.
+- Configure Gemini/Vertex, Replicate, R2, Meta and YouTube credentials in cloud secret management; no secrets belong in GitHub or chat.
+- Run real end-to-end provider tests and safe-destination publishing tests, then verify platform disclosures and receipts.
+- Connect a live trend source and analytics feedback loop. Current ideation states clearly that no live trend feed was queried.
+- Add a selectable, curated music catalogue with durable evidence records if using tracks beyond the original procedural soundtrack.
+- Configure provider-side spending caps and alerting.
 
 ## Budget and safety defaults
 
-- Monthly target: INR 1,000. This is a target, not a guarantee that all hosting, taxes, foreign exchange, storage and retries will fit.
-- Wan 2.2 I2V Fast is pinned to 480p, one five-second scene per short. The API reserves INR 6.25 per planned generation; configure provider-side hard spend caps as well.
-- `PUBLISH_ENABLED=false`
-- `DRY_RUN=true`
-- `LLM_PROVIDER=stub`, `TTS_PROVIDER=stub`, `VIDEO_PROVIDER=stub` in the example configuration.
-- Daily automation requires non-stub providers, R2 and Cloud Tasks; production publishing additionally requires both social credential sets.
-- Synthetic-content disclosure flags are set in the Instagram and YouTube publisher adapters.
-- The procedural music track is original oscillator synthesis and carries a stored usage grant/provenance record. No automated rights system can be guaranteed never to produce a false-positive match; retain the provenance artefacts.
+- \`PUBLISH_ENABLED=false\`
+- \`DRY_RUN=true\`
+- \`LLM_PROVIDER=stub\`, \`TTS_PROVIDER=stub\`, \`VIDEO_PROVIDER=stub\` in the example configuration. Real providers require explicit cloud configuration.
+- Wan 2.2 I2V Fast is pinned to 480p with one 5-second generation per Short. The app reserves approximately INR 6.25 per generation using a configurable INR 1.25/second estimate. This is a budget guard estimate, not a billing guarantee; set provider-side caps too.
+- Vertex AI is the recommended cloud LLM/TTS path and uses Cloud Run's service identity. Direct Gemini API-key mode is optional for development.
+- Only public-facing fictional Aanya content should be sent to third-party models. Platform AI/synthetic-content labels are set by the publisher adapters where applicable.
+- No API keys, tokens or service-account JSON belong in this repository.
+- Music is not assumed to be copyright-free. Original procedural music is synthesized by project code; catalogue tracks require a verified licence for both platforms and commercial use.
 
-## Run tests
+## Test
 
-```bash
+\`\`\`bash
 pip install -r requirements.txt
 PYTHONPATH=. pytest -q
-```
+\`\`\`
 
-CI uses mocked providers and no paid or public publishing calls.
+CI uses mocked providers. It does not call paid generation, TTS, Meta or YouTube.
 
 ## Cloud deployment
 
-See `docs/INFRASTRUCTURE_DECISION.md`, `docs/CLOUD_DEPLOYMENT.md`, `docs/PRODUCTION_GATES.md`, `docs/MUSIC_PROVENANCE.md` and `docs/CONTENT_PROFILE_AANYA.md`.
+See \`docs/INFRASTRUCTURE_DECISION.md\`, \`docs/CLOUD_DEPLOYMENT.md\`, \`docs/PRODUCTION_GATES.md\`, \`docs/CONTENT_PROFILE_AANYA.md\` and \`docs/ORIGINAL_MUSIC_POLICY.md\`.
