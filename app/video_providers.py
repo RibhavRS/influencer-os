@@ -66,6 +66,7 @@ class ReplicateVideoProvider:
             "go_fast": True,
             "num_frames": num_frames,
             "resolution": self.resolution,
+            "aspect_ratio": "9:16",
             "frames_per_second": 16,
             "interpolate_output": False,
             "sample_shift": 12,
