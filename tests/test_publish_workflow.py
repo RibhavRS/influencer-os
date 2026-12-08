@@ -109,7 +109,15 @@ def _make_job():
                 "status": "qc_passed",
                 "final_video_uri": "s3://influenceros/aanya/jobs/test/final-short.mp4",
                 "captions_burned_in": True,
-            }
+                "caption_cue_count": 5,
+                "music_licence_validated": True,
+            },
+            "music_license": {
+                "track_id": "original-ambient-test",
+                "permitted_platforms": ["instagram", "youtube"],
+                "commercial_use_allowed": True,
+                "evidence_uri": "s3://influenceros/aanya/jobs/test/music-provenance.json",
+            },
         },
     )
     db.add(job)
@@ -288,5 +296,43 @@ def test_safe_instagram_processing_continues_when_youtube_needs_reconciliation(m
         assert instagram.created == 1
         assert instagram.published == 1
         assert retry_calls == [(job_id, 1, 30)]
+    finally:
+        db.close()
+
+
+
+def test_publish_rejects_render_without_burned_in_caption_cues(monkeypatch):
+    _enable_publish(monkeypatch)
+    db, job_id = _make_job()
+    job = db.get(ContentJob, job_id)
+    receipts = dict(job.publish_receipts)
+    receipts["render"] = {**receipts["render"], "captions_burned_in": False}
+    job.publish_receipts = receipts
+    db.commit()
+
+    try:
+        import pytest
+        with pytest.raises(ValueError, match="captions are burned"):
+            asyncio.run(workflow.publish_qc_approved_job(job_id, 1, db))
+    finally:
+        db.close()
+
+
+def test_publish_rejects_music_without_both_platforms(monkeypatch):
+    _enable_publish(monkeypatch)
+    db, job_id = _make_job()
+    job = db.get(ContentJob, job_id)
+    receipts = dict(job.publish_receipts)
+    receipts["music_license"] = {
+        **receipts["music_license"],
+        "permitted_platforms": ["youtube"],
+    }
+    job.publish_receipts = receipts
+    db.commit()
+
+    try:
+        import pytest
+        with pytest.raises(ValueError, match="Instagram and YouTube"):
+            asyncio.run(workflow.publish_qc_approved_job(job_id, 1, db))
     finally:
         db.close()
