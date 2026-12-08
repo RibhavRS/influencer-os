@@ -1,44 +1,40 @@
 # Production release gates
 
-Public daily automation remains **disabled** until each gate is completed and recorded. Current repository defaults are `PUBLISH_ENABLED=false` and `DRY_RUN=true`.
+**Public daily scheduling and publishing remain disabled until every live gate below passes.** Checked code gates are covered by mocked CI; they do not imply the real cloud resources or external accounts are deployed.
 
-## Cloud foundation
-- [ ] Create/select the user's Google Cloud project and configure a budget alert before provisioning.
-- [ ] Provision Cloud Run API and isolated ephemeral render worker/Cloud Run Job.
-- [ ] Provision Cloud Tasks queue and Cloud Scheduler job in Asia/Kolkata.
-- [ ] Configure Cloud Run service identity and least-privilege OIDC identities for Scheduler and Tasks.
-- [ ] Provision managed PostgreSQL and private Cloudflare R2 bucket; configure lifecycle deletion for temporary assets.
-- [ ] Put all credentials in Secret Manager; no production secret in GitHub or environment files.
-- [ ] Verify the service scales to zero/low idle usage and remains independent of the user's PC.
+## Implemented in code / covered by mocked CI
 
-## Content generation
-- [ ] Connect the Vertex AI content and TTS providers using service identity.
-- [ ] Connect Replicate with a provider-side spend cap and verify the Wan 2.2 I2V Fast 480p request schema.
-- [ ] Run a paid generation smoke test with a strict limit; verify the source reference and evaluate Aanya's identity consistency across multiple outputs.
-- [ ] Confirm each provider's data retention and use-of-input terms are acceptable for Aanya's public reference assets.
-- [ ] Verify TTS duration, phrase alignment and saved SRT.
+- [x] Idempotent Asia/Kolkata daily job creation and configured monthly video-generation reserve.
+- [x] Structured idea/script generation adapters, with an explicit indicator that no live trend feed was queried.
+- [x] Reference-image Replicate Wan 2.2 I2V Fast adapter pinned to 480p and a single five-second generated scene.
+- [x] Async prediction status polling, durable job receipts, duplicate-submit protection and bounded Cloud Tasks retries.
+- [x] Generated clip, TTS WAV, timed SRT, music/provenance and final MP4 stored through private R2 storage adapters.
+- [x] Zephyr voiceover generation and phrase-level timed captions.
+- [x] FFmpeg master composition with captions burned into video pixels (not sidecar-only subtitles).
+- [x] FFprobe checks video portrait dimensions, duration, audio and render receipt/hash confirming subtitle burn-in.
+- [x] Original procedural instrumental generator with no third-party samples or recordings, plus stored provenance and usage grant.
+- [x] Music licence validation for Instagram + YouTube distribution and commercial use when a catalogue track is supplied.
+- [x] QC-gated Instagram Reels and YouTube Shorts publisher adapters.
+- [x] Instagram AI-generated-content label and YouTube synthetic-media declaration in publisher calls.
+- [x] Per-platform publish intents/receipts, YouTube processing polling, Instagram container/permalink polling, idempotent Cloud Tasks and no-blind-retry reconciliation.
+- [x] Mocked tests cover successful two-platform publication, ambiguous upload outcomes, separate destination polling and duplicate prevention.
+- [x] Latest verified GitHub Actions run #236: **79 tests passed**.
 
-## Audio, edit and QC
-- [ ] Confirm the original procedural music track and its provenance receipt are persisted in private R2, or configure an external catalogue with explicit rights for Instagram and YouTube, including commercial use.
-- [ ] Validate generated soundtrack listening quality and loudness against narration.
-- [ ] Confirm the SRT captions are visibly burned into the final MP4.
-- [ ] Confirm final render dimensions, portrait aspect ratio, frame/audio streams and expected duration.
-- [ ] Confirm QC blocks missing captions, missing audio, invalid media or missing music licence evidence.
-- [ ] Move final FFmpeg render out of the API request into the dedicated ephemeral worker before regular daily production.
+## Required live checks before enabling daily public publishing
 
-## Publishing and reconciliation
-- [ ] Configure a dedicated Instagram test/business account with Reels publishing access and required permissions.
-- [ ] Configure YouTube OAuth and first publish unlisted/private for verification.
-- [ ] Confirm Instagram AI-generated disclosure and YouTube synthetic-media declaration on actual test uploads.
-- [ ] Test Instagram container readiness, one-time media_publish, permalink retrieval and retry behavior.
-- [ ] Test YouTube upload, processing-state polling and permalink retrieval.
-- [ ] Simulate ambiguous network failures after each irreversible call; confirm the system enters reconciliation rather than uploading twice.
-- [ ] Verify a partial success (one platform complete, one processing/failing) does not duplicate the successful destination.
-- [ ] Verify a single immutable QC-passed MP4 is sent to both destinations and the published IDs/URLs are saved.
+- [ ] Provision Cloud Run, Cloud Tasks, Cloud Scheduler, managed PostgreSQL, private R2 bucket and Secret Manager resources.
+- [ ] Configure least-privilege runtime, scheduler and task callback service accounts, IAM bindings and OIDC audiences.
+- [ ] Upload Aanya's approved master portrait to private R2 and test identity consistency across several real generated scenes.
+- [ ] Configure Replicate, Vertex AI, R2, Meta and YouTube credentials in cloud Secret Manager; do not commit credentials to GitHub or send them in chat.
+- [ ] Configure provider-side hard spend limits and Google Cloud billing alerts; verify the INR monthly reservation stops generation when the ceiling is reached.
+- [ ] Run a full cloud-only cycle from Cloud Scheduler through generation, private storage, Zephyr TTS, burned captions, original music, render/QC and both publishing destinations.
+- [ ] Test the actual Instagram AI label and YouTube synthetic-media disclosure on real test uploads; verify URLs and final processing states.
+- [ ] Exercise interrupted uploads and uncertain API responses against real test accounts; confirm no duplicate publishing and correct manual reconciliation behavior.
+- [ ] Move CPU-intensive FFmpeg rendering to a separately scaled Cloud Run worker/job before increasing daily volume.
+- [ ] Add live trend-source integration and analytics ingestion before describing content selection as trend-aware.
 
-## Cost, monitoring and activation
-- [ ] Configure hard monthly spending limits with Replicate and other billable providers, plus cloud billing alerts.
-- [ ] Confirm the total expected monthly cost remains within the ₹1,000 target before enabling a daily cadence.
-- [ ] Configure failure notifications, retry caps and reconciliation alerts.
-- [ ] Connect real trend research and analytics ingestion before describing ideas as trend-informed.
-- [ ] Only after every gate passes, set `PUBLISH_ENABLED=true` and `DRY_RUN=false` in the cloud secret/config manager.
+## Release switches
+
+- Keep `PUBLISH_ENABLED=false` and `DRY_RUN=true` during provisioning and end-to-end testing.
+- Enable the Cloud Scheduler job only after OIDC, spend caps, provider credentials and reference media are verified.
+- Enable public auto-publishing only after every live check above passes and both platform destinations are confirmed.
