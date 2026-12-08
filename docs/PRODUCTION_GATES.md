@@ -18,7 +18,7 @@
 - [x] Instagram AI-generated-content label and YouTube synthetic-media declaration in publisher calls.
 - [x] Per-platform publish intents/receipts, YouTube processing polling, Instagram container/permalink polling, idempotent Cloud Tasks and no-blind-retry reconciliation.
 - [x] Mocked tests cover successful two-platform publication, ambiguous upload outcomes, separate destination polling and duplicate prevention.
-- [x] Latest verified GitHub Actions run #236: **79 tests passed**.
+- [x] Latest verified GitHub Actions run #247: **81 tests passed**.
 
 ## Required live checks before enabling daily public publishing
 
