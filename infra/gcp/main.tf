@@ -273,9 +273,12 @@ resource "google_cloud_run_v2_service" "api" {
         value = "20"
       }
 
+      # Enable the authenticated callback for manual OIDC smoke tests as
+      # soon as live automation is configured. The recurring Cloud Scheduler
+      # job itself is still controlled by enable_daily_scheduler below.
       env {
         name  = "CLOUD_SCHEDULER_ENABLED"
-        value = tostring(var.enable_daily_scheduler)
+        value = tostring(var.enable_live_automation)
       }
       env {
         name  = "CLOUD_SCHEDULER_SERVICE_ACCOUNT_EMAIL"
