@@ -361,7 +361,9 @@ resource "google_cloud_run_v2_service_iam_member" "task_invoker" {
 }
 
 resource "google_cloud_run_v2_service_iam_member" "scheduler_invoker" {
-  count    = var.enable_daily_scheduler ? 1 : 0
+  # Keep the scheduler identity allowed to make a one-off authenticated smoke
+  # test even when the recurring Cloud Scheduler job is still disabled.
+  count    = var.enable_live_automation ? 1 : 0
   project  = var.project_id
   location = var.region
   name     = google_cloud_run_v2_service.api[0].name
