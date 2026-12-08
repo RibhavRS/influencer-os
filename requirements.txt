@@ -4,4 +4,8 @@ sqlalchemy==2.0.40
 psycopg[binary]==3.2.6
 pydantic-settings==2.8.1
 httpx==0.28.1
+boto3>=1.35,<2
+google-api-python-client>=2.160,<3
+google-auth>=2.38,<3
+google-auth-oauthlib>=1.2,<2
 pytest==8.3.5
