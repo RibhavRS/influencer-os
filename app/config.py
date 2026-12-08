@@ -7,9 +7,8 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///./influenceros.db"
     api_bearer_token: str = "dev-only-change-me"
     monthly_budget_inr: float = 1000
-    # Wan 3.0 480p is listed at $0.05/output second.
-    # ₹5.10 includes a conservative FX/fee reserve; provider hard caps remain mandatory.
-    estimated_inr_per_generated_second: float = 5.10
+    # Conservative reserve for Wan 2.2 I2V Fast 480p; provider hard caps remain mandatory.
+    estimated_inr_per_generated_second: float = 1.25
     publish_enabled: bool = False
     dry_run: bool = True
     video_provider: str = "stub"
@@ -17,7 +16,7 @@ class Settings(BaseSettings):
     video_provider_model: str = ""
     video_provider_input_template_json: str = ""
     replicate_api_token: str = ""
-    replicate_model: str = "alibaba/wan-3"
+    replicate_model: str = "wan-video/wan-2.2-i2v-fast"
     replicate_resolution: str = "480p"
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
@@ -33,8 +32,8 @@ class Settings(BaseSettings):
                 raise ValueError("PUBLISH_ENABLED and DRY_RUN conflict; set DRY_RUN=false only after release gates pass.")
             if self.video_provider == "replicate" and not self.replicate_api_token:
                 raise ValueError("REPLICATE_API_TOKEN is required when VIDEO_PROVIDER=replicate.")
-            if self.replicate_resolution not in {"480p", "720p", "1080p"}:
-                raise ValueError("REPLICATE_RESOLUTION must be 480p, 720p or 1080p.")
+            if self.replicate_resolution not in {"480p", "720p"}:
+                raise ValueError("REPLICATE_RESOLUTION must be 480p or 720p for Wan 2.2 I2V Fast.")
         return self
 
 
