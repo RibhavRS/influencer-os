@@ -7,7 +7,7 @@ The rollout has five controlled stages. Public publishing and the recurring dail
 ## Prerequisites
 
 - Google Cloud project with billing enabled and a budget alert.
-- Cloud Shell with Terraform >= 1.6 and Application Default Credentials.
+- Cloud Shell with Terraform >= 1.9 and Application Default Credentials.
 - Private Neon PostgreSQL and Cloudflare R2 accounts.
 - Secret Manager secret IDs (secret payloads are entered in Google Cloud Secret Manager, never committed to Git or copied into chat).
 - Aanya's approved master portrait in private R2.
