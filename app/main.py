@@ -26,11 +26,9 @@ from app.publish_workflow import publish_qc_approved_job
 from app.security import require_cloud_scheduler_identity, require_cloud_task_identity, require_token
 from app.storage import ObjectStorage, ObjectStorageNotConfigured
 from app.video_providers import ReplicateVideoProvider
-from app.publish_api import router as publish_router
 
 Base.metadata.create_all(bind=engine)
 app = FastAPI(title="InfluencerOS API", version="0.7.0")
-app.include_router(publish_router)
 if settings.llm_provider == "vertex":
     content_provider = VertexContentProvider(
         project=settings.vertex_project,
