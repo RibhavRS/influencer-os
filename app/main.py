@@ -12,7 +12,7 @@ from app.cloud_tasks import CloudTaskDispatcher
 from app.db import Base, engine, get_db
 from app.models import ContentJob, JobStatus
 from app.providers import ContentProviderError, get_content_provider
-from app.schemas import IdeaRequest, JobCreate, VideoGenerateRequest
+from app.schemas import IdeaRequest, JobCreate, VideoGenerateRequest, VideoPollTask
 from app.security import require_cloud_task_identity, require_token
 from app.storage import ObjectStorage, ObjectStorageNotConfigured
 from app.video_providers import ReplicateVideoProvider
