@@ -62,3 +62,33 @@ def test_render_rejects_music_volume_out_of_range(tmp_path):
             paths["source.mp4"], paths["voice.mp3"], paths["music.mp3"],
             paths["captions.srt"], paths["output.mp4"], music_volume=1.5,
         )
+
+
+def test_three_shot_renderer_uses_one_generated_scene_for_budget(tmp_path, monkeypatch):
+    paths = make_inputs(tmp_path)
+    calls = []
+
+    def fake_run(command, **kwargs):
+        calls.append(command)
+        Path(command[-1]).write_bytes(b"mocked-media")
+        return None
+
+    monkeypatch.setattr(render.subprocess, "run", fake_run)
+    manifest_path = render.render_vertical_short_from_one_generated_scene(
+        paths["source.mp4"],
+        paths["voice.mp3"],
+        paths["music.mp3"],
+        paths["captions.srt"],
+        paths["output.mp4"],
+    )
+    manifest = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+    assert manifest["scene_count"] == 3
+    assert manifest["scene_strategy"].startswith("one-generated-clip")
+    assert manifest["caption_burn_in"] is True
+    assert manifest["target_duration_seconds"] == 15
+    # Two still clips are digitally animated from frames extracted from the
+    # single generated scene; only the source scene is paid generation.
+    filters = " ".join(" ".join(command) for command in calls)
+    assert filters.count("zoompan=") == 2
+    assert any("subtitles=" in " ".join(command) for command in calls)
+    assert Path(paths["output.mp4"]).is_file()
