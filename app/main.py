@@ -9,6 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.gemini_tts import GeminiTTSProvider, GeminiTTSError
 from app.cloud_tasks import CloudTaskDispatcher
 from app.db import Base, engine, get_db
 from app.models import ContentJob, JobStatus
@@ -42,6 +43,18 @@ def enqueue_video_poll(job_id: str, attempt: int, delay_seconds: int = 20):
     if dispatcher is None:
         return None
     return dispatcher.enqueue_video_poll(job_id, attempt, delay_seconds)
+
+
+def get_tts_provider():
+    if settings.tts_provider != "vertex" or not settings.vertex_project:
+        return None
+    return GeminiTTSProvider(
+        project_id=settings.vertex_project,
+        location=settings.vertex_location,
+        model=settings.tts_model,
+        voice=settings.tts_voice,
+        style=settings.tts_style,
+    )
 
 
 def get_video_provider():
@@ -286,6 +299,113 @@ async def generate_script(job_id: str, db: Session = Depends(get_db)):
         "script": _script_text(package),
         "script_package": package,
     }
+
+
+@app.post("/v1/jobs/{job_id}/voiceover", dependencies=[Depends(require_token)])
+async def generate_voiceover(job_id: str, db: Session = Depends(get_db)):
+    """Synthesize the approved script narration and persist the WAV in private R2."""
+    job = db.get(ContentJob, job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if not job.script:
+        raise HTTPException(status_code=409, detail="Generate the script before voiceover.")
+
+    receipts = dict(job.publish_receipts or {})
+    previous = receipts.get("voiceover")
+    if previous and previous.get("status") == "stored":
+        return {"id": job.id, "status": job.status.value, "voiceover": previous, "duplicate": True}
+    if previous and previous.get("status") in {"synthesis_pending", "storage_pending", "reconciliation_required"}:
+        raise HTTPException(
+            status_code=409,
+            detail="A voiceover attempt is already pending reconciliation. Do not synthesize it again automatically.",
+        )
+
+    package = _script_package(job.script)
+    transcript = package.get("voiceover")
+    if not isinstance(transcript, str) or not transcript.strip():
+        raise HTTPException(status_code=422, detail="Script package has no valid voiceover transcript.")
+
+    provider = get_tts_provider()
+    if provider is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Vertex Gemini TTS is not configured. No synthesis request was submitted.",
+        )
+    try:
+        storage = ObjectStorage()
+    except ObjectStorageNotConfigured as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    # Persist intent before the provider call: if the response is ambiguous,
+    # retries must reconcile rather than synthesize another paid WAV.
+    voiceover_receipt = {
+        "status": "synthesis_pending",
+        "provider": "vertex",
+        "model": settings.tts_model,
+        "voice": settings.tts_voice,
+        "object_key": f"jobs/{job.id}/voiceover.wav",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    receipts["voiceover"] = voiceover_receipt
+    job.publish_receipts = receipts
+    db.commit()
+
+    try:
+        wav_bytes = await provider.synthesize(transcript)
+    except GeminiTTSError as exc:
+        voiceover_receipt["status"] = "failed"
+        voiceover_receipt["error"] = str(exc)[:800]
+        receipts["voiceover"] = voiceover_receipt
+        job.publish_receipts = receipts
+        db.commit()
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except Exception as exc:
+        voiceover_receipt["status"] = "reconciliation_required"
+        voiceover_receipt["error"] = "Voiceover result is uncertain; do not retry automatically."
+        receipts["voiceover"] = voiceover_receipt
+        job.publish_receipts = receipts
+        db.commit()
+        raise HTTPException(status_code=502, detail=voiceover_receipt["error"]) from exc
+
+    object_key = voiceover_receipt["object_key"]
+    try:
+        object_uri = await asyncio.to_thread(
+            storage.put_bytes,
+            object_key,
+            wav_bytes,
+            "audio/wav",
+        )
+    except Exception as first_error:
+        # PUT to the same deterministic key is idempotent: one retry avoids
+        # a second TTS charge when the first storage response was ambiguous.
+        try:
+            object_uri = await asyncio.to_thread(
+                storage.put_bytes,
+                object_key,
+                wav_bytes,
+                "audio/wav",
+            )
+        except Exception as second_error:
+            voiceover_receipt["status"] = "storage_pending"
+            voiceover_receipt["error"] = (
+                f"Voiceover generated but R2 storage did not confirm: "
+                f"{str(second_error)[:400]}"
+            )
+            receipts["voiceover"] = voiceover_receipt
+            job.publish_receipts = receipts
+            db.commit()
+            raise HTTPException(status_code=503, detail=voiceover_receipt["error"]) from first_error
+
+    voiceover_receipt.update({
+        "status": "stored",
+        "object_uri": object_uri,
+        "mime_type": "audio/wav",
+        "size_bytes": len(wav_bytes),
+    })
+    receipts["voiceover"] = voiceover_receipt
+    job.publish_receipts = receipts
+    db.commit()
+    return {"id": job.id, "status": job.status.value, "voiceover": voiceover_receipt}
 
 
 @app.post("/v1/jobs/{job_id}/video", dependencies=[Depends(require_token)])
