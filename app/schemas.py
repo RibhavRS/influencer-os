@@ -25,3 +25,8 @@ class VideoGenerateRequest(BaseModel):
         if value.scheme != "https":
             raise ValueError("Reference image URL must use HTTPS.")
         return value
+
+
+class VideoPollTask(BaseModel):
+    job_id: str = Field(min_length=36, max_length=36)
+    attempt: int = Field(ge=1, le=50)
