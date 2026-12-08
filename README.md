@@ -29,7 +29,7 @@ The private repository contains the Phase 1 backend, provider adapters, cloud-ta
 
 ### Latest CI
 
-**79 tests passed** on the current main branch in GitHub Actions. These tests use mocked providers and platform APIs. They do not make billable video/TTS calls or publish real posts.
+**81 tests passed** on the current main branch in GitHub Actions run [#247](https://github.com/RibhavRS/influencer-os/actions/runs/48130381695). These tests use mocked providers and platform APIs. They do not make billable video/TTS calls or publish real posts.
 
 ### Not yet deployed or verified
 
