@@ -1,57 +1,62 @@
 # InfluencerOS — cloud-first creator automation
 
-InfluencerOS is the cloud production system for Aanya Sharma, a fictional AI-generated lifestyle creator. Target flow: daily ideas → script → one reference-image video scene → Zephyr voiceover → captions/licensed music → render/QC → Instagram + YouTube publishing → analytics.
+InfluencerOS is the cloud production system for Aanya Sharma, a fictional AI-generated lifestyle creator. The target flow is: daily idea selection → script → reference-image video generation → Zephyr voiceover → timed captions + original music → render/QC → Instagram Reels + YouTube Shorts → analytics.
 
-## Current status
+## Current state
 
-The private repository contains a working Phase 1 API foundation with mocked-provider CI. **It is not deployed and is not yet a fully automated publisher.** All runtime services are designed for cloud deployment; no user's PC is required.
+The private repository contains the Phase 1 application and the tested publishing orchestration. **It is not deployed to a cloud account and cannot publish until infrastructure and provider credentials are configured.** All runtime components are designed for cloud execution; no local PC or local n8n process is required.
 
-### Implemented in code and covered by tests
+### Implemented in code
 
-- FastAPI API, bearer authentication, SQLAlchemy jobs and state tracking.
-- Idempotent daily content endpoint using Asia/Kolkata date keys and a monthly generation reserve.
-- Cloud Scheduler OIDC entrypoint: `POST /internal/scheduler/daily-content`. It creates the daily idea/script and submits the single generated scene when required configuration and the private Aanya reference image are present.
-- Structured Gemini idea/script provider, Vertex AI service-identity adapter, and deterministic stub for CI.
-- Script validation and phrase-level narration segments; one paid five-second scene per Short.
-- Replicate Wan 2.2 I2V Fast adapter at 480p, asynchronous submit/poll, output storage in private R2, duplicate protection and storage recovery.
-- Cloud Tasks polling with deterministic task IDs, OIDC identity checks and bounded retries.
-- Vertex Gemini TTS with Zephyr voice, phrase-level audio assembly and duration-aligned SRT caption generation; WAV and SRT assets are stored privately in R2.
-- FFmpeg render helper and `/v1/jobs/{job_id}/render` API create a 15-second three-shot master from one generated video clip plus two extracted-frame motion shots, burn SRT captions into pixels and write a hash-linked render receipt.
-- Render API fetches source video, Zephyr WAV, SRT, music and licence evidence from private R2; checks cross-platform Instagram + YouTube rights and commercial use before rendering.
-- FFprobe QC rejects missing/mismatched caption receipts, wrong dimensions, invalid duration or missing audio. Final MP4 and render receipt are persisted to private R2; job advances to `QC_PASSED` only after QC.
-- Docker image, cloud configuration/security checks, and GitHub Actions CI.
+- FastAPI API, bearer authentication, SQLAlchemy content jobs and explicit lifecycle state tracking.
+- Asia/Kolkata daily scheduler endpoint with idempotency keyed by local calendar date.
+- AI idea and structured script generation through Gemini/Vertex adapters, with deterministic stubs for CI. The API explicitly reports that live trend research is not yet included.
+- Replicate Wan 2.2 I2V Fast, pinned to 480p and a single five-second reference-image scene per daily video. Asynchronous submit/poll, prediction reconciliation and private R2 storage.
+- Google Cloud Tasks with deterministic task IDs, OIDC callback verification, bounded retries and duplicate task handling.
+- Vertex Gemini 3.8 Flash-Lite TTS using the Zephyr voice. Narration is synthesized phrase-by-phrase; WAV and SRT files are saved in private R2. SRT timing is calculated from actual audio-segment durations.
+- FFmpeg render path creates a 15-second vertical three-shot master: one generated five-second clip plus two moving still shots from frames of that same clip. This respects the one-generated-video-scene budget.
+- Subtitles are burned into the video pixels. A render receipt records subtitle-filter application, cue count and output SHA-256; FFprobe QC validates the receipt against the exact final MP4, dimensions, duration and audio stream.
+- Original procedural ambient music is synthesized in code without third-party recordings or samples. The music WAV, SHA-256 provenance and project usage grant are saved to private R2. An optional external catalogue path separately validates cross-platform licence evidence.
+- QC-passed masters automatically enqueue a separate publishing stage only when `PUBLISH_ENABLED=true` and `DRY_RUN=false`.
+- Instagram Reels publisher creates/polls/publishes containers, obtains the permalink and includes the AI-generated content flag.
+- YouTube Shorts publisher uploads the final MP4, declares synthetic media, polls YouTube processing status and stores the resulting URL.
+- Per-platform publishing receipts, idempotent intent records, safe retries and manual-reconciliation states prevent blind duplicate uploads after ambiguous outcomes.
+- Docker image, production configuration validation, Cloud Scheduler/Tasks OIDC guards and GitHub Actions CI.
 
-Latest verified CI on main: **60 tests passed** (mocked API responses only; no billable generation or social publishing is performed by CI).
+### Verified
 
-### Still required before public daily publishing
+GitHub-hosted CI runs the full mocked test suite. The latest verified successful run is [workflow run #236](https://github.com/RibhavRS/influencer-os/actions/runs/48129832928). Tests mock provider/platform APIs: CI does not spend credits, contact Meta/YouTube, or upload real content.
 
-- Live trend-source integration and analytics feedback. Current ideation explicitly reports that it did not query a live trend feed.
-- Move CPU-heavy final rendering from the synchronous API request into a dedicated Cloud Run Job/Cloud Tasks worker with bounded retries and reconciliation. The current render endpoint runs inside the API container and is a functional integration stage, not yet the final scalable worker topology.
-- A curated, selectable music catalogue with pre-verified licence/evidence records for both Instagram and YouTube. The render API currently accepts a per-job track and its licence record; it blocks a track that lacks these rights.
-- Meta Instagram Reels and YouTube Shorts publisher adapters, AI-disclosure metadata, per-platform idempotency, upload-status reconciliation and analytics ingestion.
-- Cloud Run, Cloud Tasks and Cloud Scheduler provisioning, managed PostgreSQL, R2 bucket, secrets and IAM.
-- End-to-end validation with the actual cloud project and external provider credentials.
+### Still required before unattended daily production
+
+1. Provision Google Cloud Run, Cloud Tasks, Cloud Scheduler, service accounts/IAM, Secret Manager and billing alerts.
+2. Provision Neon PostgreSQL and a private Cloudflare R2 bucket; upload Aanya's approved master reference portrait to the configured object URI.
+3. Configure Replicate, Vertex AI, R2, Meta Instagram and YouTube OAuth credentials in cloud secret/config storage. No secrets belong in Git or chat.
+4. Deploy the API and configure Cloud Scheduler in `Asia/Kolkata`; enable daily scheduling only after a real low-cost generation and render test.
+5. Run a private/unlisted or otherwise controlled end-to-end publish test with the real platform accounts, then verify both post URLs and disclosure labels before switching to public auto-publishing.
+6. Add a live trend data source and analytics feedback loop. Current ideation does not claim to query a live trend feed.
+7. Move FFmpeg rendering from the API request process into a dedicated ephemeral render worker as a scaling improvement; the current render callback performs the render in the Cloud Run service.
 
 ## Budget and safety defaults
 
+- Monthly target: INR 1,000. This is a target, not a guarantee that all hosting, taxes, foreign exchange, storage and retries will fit.
+- Wan 2.2 I2V Fast is pinned to 480p, one five-second scene per short. The API reserves INR 6.25 per planned generation; configure provider-side hard spend caps as well.
 - `PUBLISH_ENABLED=false`
 - `DRY_RUN=true`
-- `LLM_PROVIDER=stub`, `TTS_PROVIDER=stub`, `VIDEO_PROVIDER=stub` in the example configuration. No paid provider call occurs until the provider is explicitly configured.
-- Wan 2.2 I2V Fast is pinned to 480p with one 5-second generation per Short. The app reserves approximately INR 6.25 per generation using the configured INR 1.25/second estimate. This is a budget guard estimate, not a billing guarantee; also set provider-side caps.
-- Vertex AI is the recommended cloud LLM/TTS path and uses Cloud Run's service identity. Direct Gemini API-key mode is optional for development.
-- Only public-facing fictional Aanya content should be sent to third-party models. Platform AI/synthetic-content labels must be set where required.
-- No API keys, tokens or service-account JSON belong in the repository.
-- Music assets are not assumed to be copyright-free: each track must carry a validated licence record for both platforms.
+- `LLM_PROVIDER=stub`, `TTS_PROVIDER=stub`, `VIDEO_PROVIDER=stub` in the example configuration.
+- Daily automation requires non-stub providers, R2 and Cloud Tasks; production publishing additionally requires both social credential sets.
+- Synthetic-content disclosure flags are set in the Instagram and YouTube publisher adapters.
+- The procedural music track is original oscillator synthesis and carries a stored usage grant/provenance record. No automated rights system can be guaranteed never to produce a false-positive match; retain the provenance artefacts.
 
-## Test
+## Run tests
 
 ```bash
 pip install -r requirements.txt
 PYTHONPATH=. pytest -q
 ```
 
-CI uses mocked providers. It does not call paid generation, TTS, Meta or YouTube.
+CI uses mocked providers and no paid or public publishing calls.
 
 ## Cloud deployment
 
-See `docs/INFRASTRUCTURE_DECISION.md`, `docs/CLOUD_DEPLOYMENT.md`, `docs/PRODUCTION_GATES.md` and `docs/CONTENT_PROFILE_AANYA.md`.
+See `docs/INFRASTRUCTURE_DECISION.md`, `docs/CLOUD_DEPLOYMENT.md`, `docs/PRODUCTION_GATES.md`, `docs/MUSIC_PROVENANCE.md` and `docs/CONTENT_PROFILE_AANYA.md`.
