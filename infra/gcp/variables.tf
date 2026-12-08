@@ -46,6 +46,12 @@ variable "enable_live_automation" {
   }
 }
 
+variable "enable_daily_scheduler" {
+  description = "Create the recurring Asia/Kolkata Cloud Scheduler job after live provider tests pass."
+  type        = bool
+  default     = false
+}
+
 variable "enable_public_publishing" {
   description = "Enable automatic Instagram and YouTube publishing only after all external E2E gates pass."
   type        = bool
