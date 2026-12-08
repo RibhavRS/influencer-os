@@ -1,33 +1,14 @@
+
 locals {
   required_apis = toset([
     "run.googleapis.com",
     "cloudtasks.googleapis.com",
     "cloudscheduler.googleapis.com",
     "artifactregistry.googleapis.com",
-    "cloudbuild.googleapis.com",
     "secretmanager.googleapis.com",
     "aiplatform.googleapis.com",
     "iam.googleapis.com",
     "iamcredentials.googleapis.com",
-  ])
-
-  base_secret_names = toset([
-    "DATABASE_URL",
-    "API_BEARER_TOKEN",
-  ])
-
-  live_secret_names = toset([
-    "REPLICATE_API_TOKEN",
-    "OBJECT_STORAGE_ACCESS_KEY",
-    "OBJECT_STORAGE_SECRET_KEY",
-  ])
-
-  publishing_secret_names = toset([
-    "META_IG_USER_ID",
-    "META_ACCESS_TOKEN",
-    "YOUTUBE_CLIENT_ID",
-    "YOUTUBE_CLIENT_SECRET",
-    "YOUTUBE_REFRESH_TOKEN",
   ])
 }
 
@@ -89,7 +70,7 @@ resource "google_cloud_tasks_queue" "pipeline" {
 }
 
 data "google_secret_manager_secret" "runtime" {
-  for_each  = var.secret_env_bindings
+  for_each  = var.deploy_service ? var.secret_env_bindings : {}
   project   = var.project_id
   secret_id = each.value
 }
@@ -138,7 +119,7 @@ resource "google_service_account_iam_member" "scheduler_agent_can_sign" {
 }
 
 resource "google_cloud_run_v2_service" "api" {
-  count    = var.deploy_api ? 1 : 0
+  count    = var.deploy_service ? 1 : 0
   name     = var.service_name
   location = var.region
   ingress  = "INGRESS_TRAFFIC_ALL"
@@ -169,19 +150,11 @@ resource "google_cloud_run_v2_service" "api" {
 
       env {
         name  = "APP_ENV"
-        value = "production"
+        value = var.enable_live_automation ? "production" : "staging"
       }
       env {
         name  = "PORT"
         value = "8080"
-      }
-      env {
-        name  = "MONTHLY_BUDGET_INR"
-        value = "1000"
-      }
-      env {
-        name  = "ESTIMATED_INR_PER_GENERATED_SECOND"
-        value = "1.25"
       }
       env {
         name  = "PUBLISH_ENABLED"
@@ -192,8 +165,12 @@ resource "google_cloud_run_v2_service" "api" {
         value = tostring(!var.enable_public_publishing)
       }
       env {
-        name  = "YOUTUBE_PRIVACY_STATUS"
-        value = var.youtube_privacy_status
+        name  = "MONTHLY_BUDGET_INR"
+        value = "1000"
+      }
+      env {
+        name  = "ESTIMATED_INR_PER_GENERATED_SECOND"
+        value = "1.25"
       }
 
       env {
@@ -207,10 +184,6 @@ resource "google_cloud_run_v2_service" "api" {
       env {
         name  = "VERTEX_LOCATION"
         value = "global"
-      }
-      env {
-        name  = "VERTEX_TEXT_MODEL"
-        value = "gemini-3.8-flash"
       }
       env {
         name  = "TTS_PROVIDER"
@@ -287,6 +260,10 @@ resource "google_cloud_run_v2_service" "api" {
         name  = "CLOUD_TASKS_SERVICE_ACCOUNT_EMAIL"
         value = google_service_account.task_callback.email
       }
+      env {
+        name  = "CLOUD_TASKS_MAX_VIDEO_POLL_ATTEMPTS"
+        value = "20"
+      }
 
       env {
         name  = "CLOUD_SCHEDULER_ENABLED"
@@ -305,9 +282,14 @@ resource "google_cloud_run_v2_service" "api" {
         name  = "META_GRAPH_API_VERSION"
         value = "v27.0"
       }
+      env {
+        name  = "YOUTUBE_PRIVACY_STATUS"
+        value = var.youtube_privacy_status
+      }
 
       dynamic "env" {
         for_each = var.secret_env_bindings
+
         content {
           name = env.key
 
@@ -324,35 +306,23 @@ resource "google_cloud_run_v2_service" "api" {
 
   lifecycle {
     precondition {
-      condition = (
-        length(trimspace(var.image_uri)) > 0 &&
-        contains(keys(var.secret_env_bindings), "API_BEARER_TOKEN") &&
-        contains(keys(var.secret_env_bindings), "DATABASE_URL")
-      )
-      error_message = "API deployment requires a pushed image plus API_BEARER_TOKEN and DATABASE_URL Secret Manager bindings."
+      condition     = length(trimspace(var.image_uri)) > 0
+      error_message = "Set image_uri to a pushed Artifact Registry image before deploying Cloud Run."
     }
 
     precondition {
-      condition = (
-        !var.enable_live_automation || (
-          length(trimspace(var.service_base_url)) > 0 &&
-          startswith(var.aanya_reference_object_uri, "s3://") &&
-          length(trimspace(var.r2_endpoint)) > 0 &&
-          alltrue([for key in local.live_secret_names : contains(keys(var.secret_env_bindings), key)])
-        )
-      )
-      error_message = "Live automation requires the Cloud Run URL, Aanya R2 reference URI, R2 endpoint, Replicate token and R2 access/secret keys."
+      condition     = !var.enable_live_automation || (var.deploy_service && length(trimspace(var.service_base_url)) > 0)
+      error_message = "Deploy Cloud Run once, read its URL, then set service_base_url before enabling live automation."
     }
 
     precondition {
-      condition = (
-        !var.enable_public_publishing || (
-          var.enable_live_automation &&
-          !var.enable_public_publishing == false &&
-          alltrue([for key in local.publishing_secret_names : contains(keys(var.secret_env_bindings), key)])
-        )
-      )
-      error_message = "Public publishing requires live automation and Meta + YouTube publisher credentials in Secret Manager."
+      condition     = !var.enable_live_automation || (length(trimspace(var.r2_endpoint)) > 0 && startswith(var.aanya_reference_object_uri, "s3://"))
+      error_message = "Live automation requires the R2 endpoint and Aanya's approved reference image URI."
+    }
+
+    precondition {
+      condition     = !var.enable_public_publishing || var.enable_live_automation
+      error_message = "Public publishing requires live automation to be enabled."
     }
   }
 
@@ -368,7 +338,7 @@ resource "google_cloud_run_v2_service" "api" {
 }
 
 resource "google_cloud_run_v2_service_iam_member" "task_invoker" {
-  count    = var.deploy_api ? 1 : 0
+  count    = var.enable_live_automation ? 1 : 0
   project  = var.project_id
   location = var.region
   name     = google_cloud_run_v2_service.api[0].name
