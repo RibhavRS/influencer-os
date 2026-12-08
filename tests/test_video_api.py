@@ -48,7 +48,7 @@ class FakeObjectStorage:
         self.copies.append((source_url, object_key))
         if self.fail:
             raise RuntimeError("simulated R2 outage")
-        return f"s3://test-bucket/{object_key}"
+        return f"s3://test-bucket/aanya/{object_key}"
 
 
 def create_scripted_job():
