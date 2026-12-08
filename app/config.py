@@ -21,16 +21,26 @@ class Settings(BaseSettings):
 
     llm_provider: str = "stub"
     llm_api_key: str = ""
-    llm_model: str = "gemini-2.5-flash-lite"
+    llm_model: str = "gemini-3.8-flash"
     llm_max_output_tokens: int = 1800
 
-    # Vertex AI uses Cloud Run's service-account identity via ADC; no key file.
+    tts_provider: str = "stub"
+    tts_api_key: str = ""
+    tts_model: str = "gemini-3.8-flash-tts"
+    tts_voice: str = "Zephyr"
+    tts_style: str = (
+        "Warm, friendly, natural Indian English lifestyle storyteller; "
+        "relaxed pacing, clear pronunciation and lightly playful energy. "
+        "Read the exact text; do not add or paraphrase words."
+    )
+
+    # Optional Vertex AI settings are retained for future ADC-based integrations.
     vertex_project: str = ""
     vertex_location: str = "global"
     vertex_text_model: str = "gemini-3.8-flash"
     vertex_tts_model: str = "gemini-3.8-flash-tts"
     vertex_tts_voice: str = "Zephyr"
-    vertex_tts_style: str = "Warm, friendly, natural Indian English lifestyle storyteller; calm, lightly playful, conversational pacing."
+    vertex_tts_style: str = "Warm, friendly, natural Indian English lifestyle storyteller."
 
     object_storage_endpoint: str = ""
     object_storage_bucket: str = ""
@@ -47,9 +57,6 @@ class Settings(BaseSettings):
     cloud_tasks_service_account_email: str = ""
     cloud_tasks_audience: str = ""
     cloud_tasks_max_video_poll_attempts: int = 20
-
-    tts_provider: str = "stub"
-    tts_api_key: str = ""
 
     meta_graph_api_version: str = "v27.0"
     meta_ig_user_id: str = ""
@@ -69,6 +76,10 @@ class Settings(BaseSettings):
                 raise ValueError("Production requires managed PostgreSQL.")
             if self.publish_enabled and self.dry_run:
                 raise ValueError("PUBLISH_ENABLED and DRY_RUN conflict.")
+            if self.llm_provider == "gemini" and not self.llm_api_key:
+                raise ValueError("LLM_API_KEY is required when LLM_PROVIDER=gemini.")
+            if self.tts_provider == "gemini" and not self.tts_api_key:
+                raise ValueError("TTS_API_KEY is required when TTS_PROVIDER=gemini.")
             if self.video_provider == "replicate":
                 if not self.replicate_api_token:
                     raise ValueError("REPLICATE_API_TOKEN is required when VIDEO_PROVIDER=replicate.")
@@ -95,10 +106,6 @@ class Settings(BaseSettings):
                     raise ValueError("Cloud Tasks project, queue, API URL and service account are required.")
                 if not 1 <= self.cloud_tasks_max_video_poll_attempts <= 50:
                     raise ValueError("CLOUD_TASKS_MAX_VIDEO_POLL_ATTEMPTS must be between 1 and 50.")
-            if self.llm_provider == "vertex" and not self.vertex_project:
-                raise ValueError("VERTEX_PROJECT is required when LLM_PROVIDER=vertex.")
-            if self.tts_provider == "vertex" and not self.vertex_project:
-                raise ValueError("VERTEX_PROJECT is required when TTS_PROVIDER=vertex.")
         return self
 
 
