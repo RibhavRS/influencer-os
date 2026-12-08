@@ -1,10 +1,10 @@
-"""Gemini Zephyr TTS adapter. Returns mono PCM WAV bytes at 24 kHz."""
+"""Gemini 3.8 Flash TTS adapter using the documented generateContent API.
+
+Returns the model's complete WAV payload (16-bit PCM, mono, 24 kHz).
+"""
 from __future__ import annotations
 
 import base64
-import io
-import wave
-
 import httpx
 
 
@@ -13,42 +13,56 @@ class GeminiTTSError(RuntimeError):
 
 
 class GeminiTTSProvider:
-    ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/interactions"
+    BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
 
     def __init__(
         self,
         api_key: str,
-        model: str = "gemini-3.8-flash-lite-tts",
+        model: str = "gemini-3.8-flash-tts",
         voice: str = "Zephyr",
+        style: str = (
+            "Warm, friendly, natural Indian English lifestyle storyteller; "
+            "relaxed pacing, clear pronunciation and lightly playful energy. "
+            "Read the exact text; do not add or paraphrase words."
+        ),
         client: httpx.AsyncClient | None = None,
     ) -> None:
         if not api_key:
             raise ValueError("Gemini API key is required.")
-        self.api_key = api_key
+        if not model or "/" in model:
+            raise ValueError("TTS model must be a Gemini model ID.")
+        if not voice.strip():
+            raise ValueError("TTS voice cannot be empty.")
+        self.api_key = api_key.strip()
         self.model = model
-        self.voice = voice
+        self.voice = voice.strip()
+        self.style = style
         self.client = client
 
     async def synthesize(self, text: str) -> bytes:
-        if not text.strip():
+        if not text or not text.strip():
             raise ValueError("TTS text cannot be empty.")
+
+        url = f"{self.BASE_URL}/{self.model}:generateContent"
         payload = {
-            "model": self.model,
-            "input": (
-                "Read the following exact narration in a warm, friendly, natural "
-                "lifestyle-creator voice. Use relaxed pacing and clear pronunciation. "
-                "Do not add, remove or paraphrase any words.\n\n" + text.strip()
-            ),
-            "response_format": {"type": "audio"},
-            "generation_config": {
-                "speech_config": [{"voice": self.voice}]
+            "contents": [{
+                "role": "user",
+                "parts": [{
+                    "text": text.strip(),
+                    "speechMetadata": {"style": self.style},
+                }],
+            }],
+            "generationConfig": {
+                "responseModalities": ["AUDIO"],
+                "speechConfig": {"voiceConfig": {"voice": self.voice}},
             },
         }
 
         async def send(client: httpx.AsyncClient):
             return await client.post(
-                self.ENDPOINT,
-                headers={"x-goog-api-key": self.api_key, "Content-Type": "application/json"},
+                url,
+                params={"key": self.api_key},
+                headers={"Content-Type": "application/json"},
                 json=payload,
                 timeout=120.0,
             )
@@ -63,18 +77,20 @@ class GeminiTTSProvider:
             raise GeminiTTSError(
                 f"Gemini TTS request failed ({response.status_code}): {response.text[:1200]}"
             )
-        body = response.json()
         try:
-            pcm = base64.b64decode(body["output_audio"]["data"], validate=True)
-        except (KeyError, TypeError, ValueError) as exc:
-            raise GeminiTTSError("Gemini TTS response did not contain valid PCM audio.") from exc
-        if not pcm:
-            raise GeminiTTSError("Gemini TTS returned an empty audio segment.")
+            body = response.json()
+            candidates = body.get("candidates") or []
+            parts = candidates[0].get("content", {}).get("parts", [])
+            audio_part = next(
+                (part.get("inlineData") or part.get("inline_data") for part in parts
+                 if isinstance(part, dict) and (part.get("inlineData") or part.get("inline_data"))),
+                None,
+            )
+            encoded = audio_part["data"]
+            wav_bytes = base64.b64decode(encoded, validate=True)
+        except (KeyError, IndexError, TypeError, ValueError) as exc:
+            raise GeminiTTSError("Gemini TTS returned no valid inline audio data.") from exc
 
-        wav_buffer = io.BytesIO()
-        with wave.open(wav_buffer, "wb") as wav_file:
-            wav_file.setnchannels(1)
-            wav_file.setsampwidth(2)
-            wav_file.setframerate(24000)
-            wav_file.writeframes(pcm)
-        return wav_buffer.getvalue()
+        if not wav_bytes.startswith(b"RIFF") or b"WAVE" not in wav_bytes[:16]:
+            raise GeminiTTSError("Gemini TTS response was not a complete WAV file.")
+        return wav_bytes
