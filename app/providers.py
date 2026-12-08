@@ -102,6 +102,28 @@ SCRIPT_SCHEMA = {
 }
 
 
+def _gemini_response_schema(schema: dict[str, Any]) -> dict[str, Any]:
+    type_map = {
+        "object": "OBJECT",
+        "array": "ARRAY",
+        "string": "STRING",
+        "integer": "INTEGER",
+        "number": "NUMBER",
+        "boolean": "BOOLEAN",
+    }
+    converted: dict[str, Any] = {}
+    for key, value in schema.items():
+        if key == "type" and isinstance(value, str):
+            converted[key] = type_map.get(value.lower(), value.upper())
+        elif key == "properties" and isinstance(value, dict):
+            converted[key] = {name: _gemini_response_schema(child) for name, child in value.items()}
+        elif key == "items" and isinstance(value, dict):
+            converted[key] = _gemini_response_schema(value)
+        else:
+            converted[key] = value
+    return converted
+
+
 def _non_empty_string(value: Any, field: str, max_length: int = 3000) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ContentProviderError(f"Gemini returned an empty or invalid '{field}'.")
@@ -297,7 +319,7 @@ class GeminiContentProvider:
                 "temperature": 0.75,
                 "maxOutputTokens": self.max_output_tokens,
                 "responseMimeType": "application/json",
-                "responseJsonSchema": schema,
+                "responseSchema": _gemini_response_schema(schema),
             },
         }
 
