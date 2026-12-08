@@ -10,8 +10,14 @@ variable "service_name" {
   default = "influencer-os-api"
 }
 variable "image_uri" {
-  description = "Immutable Artifact Registry image URI already pushed."
+  description = "Immutable Artifact Registry image URI already pushed by Cloud Build."
   type        = string
+  default     = ""
+}
+variable "deploy_api" {
+  description = "Create the Cloud Run API after the container image has been built and pushed."
+  type        = bool
+  default     = false
 }
 variable "service_base_url" {
   description = "Cloud Run service URL. Populate from the first apply output before enabling live automation."
@@ -24,7 +30,8 @@ variable "enable_live_automation" {
   default     = false
 }
 variable "r2_endpoint" {
-  type = string
+  type    = string
+  default = ""
 }
 variable "r2_bucket" {
   type    = string
