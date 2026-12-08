@@ -96,3 +96,36 @@ variable "cloud_run_memory" {
   type    = string
   default = "2Gi"
 }
+
+resource "terraform_data" "deployment_guardrails" {
+  input = {
+    deploy_service           = var.deploy_service
+    enable_live_automation   = var.enable_live_automation
+    enable_public_publishing = var.enable_public_publishing
+  }
+
+  lifecycle {
+    precondition {
+      condition = !var.enable_live_automation || (
+        var.deploy_service &&
+        length(trimspace(var.service_base_url)) > 0 &&
+        startswith(var.aanya_reference_object_uri, "s3://") &&
+        contains(keys(var.secret_env_bindings), "REPLICATE_API_TOKEN") &&
+        contains(keys(var.secret_env_bindings), "OBJECT_STORAGE_ACCESS_KEY") &&
+        contains(keys(var.secret_env_bindings), "OBJECT_STORAGE_SECRET_KEY")
+      )
+      error_message = "Live automation requires a deployed service URL, Aanya's private R2 reference URI and Replicate/R2 secrets."
+    }
+    precondition {
+      condition = !var.enable_public_publishing || (
+        var.enable_live_automation &&
+        contains(keys(var.secret_env_bindings), "META_IG_USER_ID") &&
+        contains(keys(var.secret_env_bindings), "META_ACCESS_TOKEN") &&
+        contains(keys(var.secret_env_bindings), "YOUTUBE_CLIENT_ID") &&
+        contains(keys(var.secret_env_bindings), "YOUTUBE_CLIENT_SECRET") &&
+        contains(keys(var.secret_env_bindings), "YOUTUBE_REFRESH_TOKEN")
+      )
+      error_message = "Public publishing requires live automation and both Meta and YouTube credential sets."
+    }
+  }
+}
