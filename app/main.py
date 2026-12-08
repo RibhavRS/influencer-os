@@ -25,9 +25,11 @@ from app.schemas import IdeaRequest, JobCreate, VideoGenerateRequest, VideoPollT
 from app.security import require_cloud_scheduler_identity, require_cloud_task_identity, require_token
 from app.storage import ObjectStorage, ObjectStorageNotConfigured
 from app.video_providers import ReplicateVideoProvider
+from app.publish_api import router as publish_router
 
 Base.metadata.create_all(bind=engine)
-app = FastAPI(title="InfluencerOS API", version="0.6.0")
+app = FastAPI(title="InfluencerOS API", version="0.7.0")
+app.include_router(publish_router)
 if settings.llm_provider == "vertex":
     content_provider = VertexContentProvider(
         project=settings.vertex_project,
@@ -980,7 +982,24 @@ async def run_cloud_render(payload: RenderTask, db: Session = Depends(get_db)):
         valid_until=record.valid_until.isoformat() if record.valid_until else None,
         evidence_uri=record.evidence_uri,
     )
-    return await render_content_job(job.id, request, db)
+    result = await render_content_job(job.id, request, db)
+    if result.get("status") == JobStatus.QC_PASSED.value:
+        if settings.publish_enabled and not settings.dry_run:
+            try:
+                task = CloudTaskDispatcher().enqueue_publish(
+                    job.id,
+                    attempt=1,
+                    delay_seconds=15,
+                )
+            except Exception as exc:
+                job.error = f"Video passed QC but publish task could not be enqueued: {str(exc)[:500]}"
+                db.commit()
+                raise HTTPException(status_code=503, detail=job.error) from exc
+            result["publish_task"] = task
+            result["next"] = "publish_task_scheduled"
+        else:
+            result["next"] = "publish_disabled_or_dry_run"
+    return result
 
 
 @app.post("/v1/jobs/{job_id}/render", dependencies=[Depends(require_token)])
