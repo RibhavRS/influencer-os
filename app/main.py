@@ -15,8 +15,11 @@ from app.cloud_tasks import CloudTaskDispatcher
 from app.db import Base, engine, get_db
 from app.models import ContentJob, JobStatus
 from app.providers import ContentProviderError, get_content_provider
+from app.licensing import MusicLicenseRecord, validate_cross_platform_music
+from app.render import render_vertical_short_from_one_generated_scene
+from app.qc import quality_check
 from app.vertex_content_provider import VertexContentProvider
-from app.schemas import IdeaRequest, JobCreate, VideoGenerateRequest, VideoPollTask
+from app.schemas import IdeaRequest, JobCreate, VideoGenerateRequest, VideoPollTask, RenderRequest
 from app.security import require_cloud_scheduler_identity, require_cloud_task_identity, require_token
 from app.storage import ObjectStorage, ObjectStorageNotConfigured
 from app.video_providers import ReplicateVideoProvider
@@ -781,6 +784,193 @@ async def poll_video_generation(job_id: str, db: Session = Depends(get_db)):
 )
 async def run_cloud_video_poll(payload: VideoPollTask, db: Session = Depends(get_db)):
     return await _process_video_poll(payload.job_id, db, payload.attempt)
+
+
+@app.post("/v1/jobs/{job_id}/render", dependencies=[Depends(require_token)])
+async def render_content_job(
+    job_id: str,
+    payload: RenderRequest,
+    db: Session = Depends(get_db),
+):
+    """Render the 15-second master; publishing remains a separate, gated stage."""
+    job = db.get(ContentJob, job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    receipts = dict(job.publish_receipts or {})
+    previous = receipts.get("render")
+    if previous and previous.get("status") == "qc_passed":
+        return {
+            "id": job.id,
+            "status": job.status.value,
+            "render": previous,
+            "duplicate": True,
+        }
+
+    voiceover = receipts.get("voiceover") or {}
+    if voiceover.get("status") != "stored":
+        raise HTTPException(
+            status_code=409,
+            detail="A stored voiceover and timed captions are required before rendering.",
+        )
+    source_uri = job.final_video_uri
+    if not source_uri:
+        generation = receipts.get("video_generation") or {}
+        source_uri = generation.get("stored_uri")
+    if not source_uri:
+        raise HTTPException(status_code=409, detail="A generated scene must be stored in R2 before rendering.")
+
+    from datetime import date
+
+    try:
+        record = MusicLicenseRecord(
+            track_id=payload.track_id,
+            title=payload.track_title,
+            source_url=str(payload.source_url),
+            licence_url=str(payload.licence_url),
+            permitted_platforms={platform.lower() for platform in payload.permitted_platforms},
+            commercial_use_allowed=payload.commercial_use_allowed,
+            attribution_required=payload.attribution_required,
+            attribution_text=payload.attribution_text,
+            valid_until=date.fromisoformat(payload.valid_until) if payload.valid_until else None,
+            evidence_uri=payload.evidence_uri,
+        )
+        validate_cross_platform_music(record)
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=422, detail=f"Music licence rejected: {exc}") from exc
+
+    try:
+        storage = ObjectStorage()
+        source_video = await asyncio.to_thread(storage.get_bytes, source_uri, 300 * 1024 * 1024)
+        voiceover_bytes = await asyncio.to_thread(
+            storage.get_bytes, voiceover["audio_uri"], 20 * 1024 * 1024
+        )
+        captions_bytes = await asyncio.to_thread(
+            storage.get_bytes, voiceover["captions_uri"], 2 * 1024 * 1024
+        )
+        music_bytes = await asyncio.to_thread(
+            storage.get_bytes, payload.music_object_uri, 20 * 1024 * 1024
+        )
+        # The saved licence evidence itself must exist in private storage.
+        await asyncio.to_thread(storage.get_bytes, payload.evidence_uri, 5 * 1024 * 1024)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Private R2 asset retrieval failed: {str(exc)[:500]}",
+        ) from exc
+
+    receipts["render"] = {
+        "status": "rendering",
+        "started_at": datetime.now(timezone.utc).isoformat(),
+        "target_duration_seconds": 15,
+        "scene_strategy": "one generated scene plus two still-motion shots from extracted frames",
+        "music_track_id": record.track_id,
+    }
+    job.publish_receipts = receipts
+    db.commit()
+
+    import tempfile
+    from pathlib import Path
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="influenceros-job-") as workspace:
+            work = Path(workspace)
+            source_path = work / "generated-scene.mp4"
+            voice_path = work / "voiceover.wav"
+            captions_path = work / "captions.srt"
+            music_path = work / "licensed-music.bin"
+            output_path = work / "aanya-final.mp4"
+
+            source_path.write_bytes(source_video)
+            voice_path.write_bytes(voiceover_bytes)
+            captions_path.write_bytes(captions_bytes)
+            music_path.write_bytes(music_bytes)
+
+            manifest_path = await asyncio.to_thread(
+                render_vertical_short_from_one_generated_scene,
+                str(source_path),
+                str(voice_path),
+                str(music_path),
+                str(captions_path),
+                str(output_path),
+                15,
+                0.12,
+            )
+            qc = await asyncio.to_thread(
+                quality_check,
+                str(output_path),
+                14.5,
+                15.5,
+                manifest_path,
+            )
+            if not qc.get("passed"):
+                raise RuntimeError(f"Final video failed quality checks: {qc.get('reason')}")
+
+            final_bytes = output_path.read_bytes()
+            manifest_bytes = Path(manifest_path).read_bytes()
+
+        final_uri = await asyncio.to_thread(
+            storage.put_bytes,
+            f"jobs/{job.id}/final-short.mp4",
+            final_bytes,
+            "video/mp4",
+        )
+        manifest_uri = await asyncio.to_thread(
+            storage.put_bytes,
+            f"jobs/{job.id}/render-receipt.json",
+            manifest_bytes,
+            "application/json",
+        )
+    except Exception as exc:
+        receipts["render"] = {
+            **receipts["render"],
+            "status": "failed",
+            "error": str(exc)[:1000],
+            "failed_at": datetime.now(timezone.utc).isoformat(),
+        }
+        job.publish_receipts = receipts
+        job.error = f"Render/QC failed: {str(exc)[:500]}"
+        db.commit()
+        raise HTTPException(status_code=422, detail=job.error) from exc
+
+    license_receipt = {
+        "track_id": record.track_id,
+        "title": record.title,
+        "source_url": record.source_url,
+        "licence_url": record.licence_url,
+        "permitted_platforms": sorted(record.permitted_platforms),
+        "commercial_use_allowed": record.commercial_use_allowed,
+        "attribution_required": record.attribution_required,
+        "attribution_text": record.attribution_text,
+        "valid_until": record.valid_until.isoformat() if record.valid_until else None,
+        "evidence_uri": record.evidence_uri,
+        "music_object_uri": payload.music_object_uri,
+    }
+    receipts["music_license"] = license_receipt
+    receipts["render"] = {
+        "status": "qc_passed",
+        "final_video_uri": final_uri,
+        "manifest_uri": manifest_uri,
+        "duration_seconds": qc["duration"],
+        "width": qc["width"],
+        "height": qc["height"],
+        "captions_burned_in": qc["captions"]["burned_in_render_receipt"],
+        "caption_cue_count": qc["captions"]["cue_count"],
+        "music_track_id": record.track_id,
+        "music_licence_validated": True,
+        "completed_at": datetime.now(timezone.utc).isoformat(),
+    }
+    job.publish_receipts = receipts
+    job.status = JobStatus.QC_PASSED
+    job.error = None
+    db.commit()
+    return {
+        "id": job.id,
+        "status": job.status.value,
+        "render": receipts["render"],
+        "music_license": license_receipt,
+        "next": "platform_publishing_not_enabled",
+    }
 
 
 @app.get("/v1/jobs/{job_id}", dependencies=[Depends(require_token)])
