@@ -228,9 +228,27 @@ async def poll_video_generation(job_id: str, db: Session = Depends(get_db)):
             job.status = JobStatus.FAILED
             job.error = "Video provider reported success without a usable output URL."
         else:
-            # EDITING is not PUBLISHED: copy to private storage, add voice,
-            # subtitles, licensed music and QC before any social upload.
-            job.status = JobStatus.EDITING
+            # Replicate output links are temporary. Copy into private R2 storage
+            # before moving out of GENERATING; use a deterministic key so a retry
+            # cannot create duplicate objects.
+            try:
+                storage = ObjectStorage()
+                object_uri = await asyncio.to_thread(
+                    storage.copy_remote_video,
+                    result["output_url"],
+                    f"jobs/{job.id}/generated-scene.mp4",
+                )
+            except Exception as exc:
+                job.status = JobStatus.GENERATING
+                job.error = f"Generated clip awaits private storage copy: {str(exc)[:500]}"
+                updated["storage_status"] = "pending"
+            else:
+                updated["storage_uri"] = object_uri
+                job.final_video_uri = object_uri
+                job.status = JobStatus.EDITING
+                job.error = None
+            receipts["video_generation"] = updated
+            job.publish_receipts = receipts
     elif result["status"] in {"failed", "canceled"}:
         job.status = JobStatus.FAILED
         job.error = str(
