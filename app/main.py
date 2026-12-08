@@ -21,7 +21,8 @@ from app.music import generate_original_ambient_bed
 from app.render import render_vertical_short_from_one_generated_scene
 from app.qc import quality_check
 from app.vertex_content_provider import VertexContentProvider
-from app.schemas import IdeaRequest, JobCreate, VideoGenerateRequest, VideoPollTask, VoiceoverTask, RenderTask, RenderRequest
+from app.schemas import IdeaRequest, JobCreate, VideoGenerateRequest, VideoPollTask, VoiceoverTask, RenderTask, RenderRequest, PublishTask
+from app.publish_workflow import publish_qc_approved_job
 from app.security import require_cloud_scheduler_identity, require_cloud_task_identity, require_token
 from app.storage import ObjectStorage, ObjectStorageNotConfigured
 from app.video_providers import ReplicateVideoProvider
@@ -1002,6 +1003,17 @@ async def run_cloud_render(payload: RenderTask, db: Session = Depends(get_db)):
     return result
 
 
+@app.post(
+    "/internal/tasks/publish",
+    dependencies=[Depends(require_cloud_task_identity)],
+)
+async def run_cloud_publish(payload: PublishTask, db: Session = Depends(get_db)):
+    """Cloud Tasks callback for the two-platform publishing stage."""
+    if not settings.publish_enabled or settings.dry_run:
+        raise HTTPException(status_code=409, detail="Production publishing is disabled.")
+    return await publish_qc_approved_job(payload.job_id, payload.attempt, db)
+
+
 @app.post("/v1/jobs/{job_id}/render", dependencies=[Depends(require_token)])
 async def render_content_job(
     job_id: str,
@@ -1180,12 +1192,26 @@ async def render_content_job(
     job.status = JobStatus.QC_PASSED
     job.error = None
     db.commit()
+    publish_task = None
+    next_stage = "platform_publishing_not_enabled"
+    if settings.publish_enabled and not settings.dry_run:
+        try:
+            publish_task = CloudTaskDispatcher().enqueue_publish(job.id, attempt=1, delay_seconds=15)
+            next_stage = "platform_publish_task_scheduled"
+        except Exception as exc:
+            # The master remains QC-passed. A failed dispatch never re-renders
+            # the master; operators can enqueue only the publishing stage.
+            job.error = f"QC passed but the publishing task could not be enqueued: {str(exc)[:500]}"
+            db.commit()
+            raise HTTPException(status_code=503, detail=job.error) from exc
+
     return {
         "id": job.id,
         "status": job.status.value,
         "render": receipts["render"],
         "music_license": license_receipt,
-        "next": "platform_publishing_not_enabled",
+        "publish_task": publish_task,
+        "next": next_stage,
     }
 
 
