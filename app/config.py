@@ -31,6 +31,15 @@ class Settings(BaseSettings):
     object_storage_prefix: str = "aanya"
     object_storage_region: str = "auto"
 
+    cloud_tasks_enabled: bool = False
+    cloud_tasks_project: str = ""
+    cloud_tasks_location: str = "asia-south1"
+    cloud_tasks_queue: str = "influencer-video-polls"
+    cloud_tasks_base_url: str = ""
+    cloud_tasks_service_account_email: str = ""
+    cloud_tasks_audience: str = ""
+    cloud_tasks_max_video_poll_attempts: int = 20
+
     tts_provider: str = "stub"
     tts_api_key: str = ""
 
@@ -66,6 +75,18 @@ class Settings(BaseSettings):
                     self.object_storage_secret_key,
                 )):
                     raise ValueError("Private R2/S3 storage is required when VIDEO_PROVIDER=replicate.")
+                if not self.cloud_tasks_enabled:
+                    raise ValueError("Cloud Tasks must be enabled for unattended video polling.")
+                if not all((
+                    self.cloud_tasks_project,
+                    self.cloud_tasks_location,
+                    self.cloud_tasks_queue,
+                    self.cloud_tasks_base_url,
+                    self.cloud_tasks_service_account_email,
+                )):
+                    raise ValueError("Cloud Tasks project, queue, API URL and service account are required.")
+                if not 1 <= self.cloud_tasks_max_video_poll_attempts <= 50:
+                    raise ValueError("CLOUD_TASKS_MAX_VIDEO_POLL_ATTEMPTS must be between 1 and 50.")
             if self.llm_provider == "gemini" and not self.llm_api_key:
                 raise ValueError("LLM_API_KEY is required when LLM_PROVIDER=gemini.")
         return self
