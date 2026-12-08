@@ -1,6 +1,16 @@
 .env
+.env.*
+!.env.example
 __pycache__/
 .pytest_cache/
 *.pyc
 *.db
 dist/
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+tfplan
+crash.log
+*.crash
