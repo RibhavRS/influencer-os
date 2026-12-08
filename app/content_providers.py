@@ -12,7 +12,10 @@ IDEA_SCHEMA: dict[str, Any] = {
     "type": "OBJECT",
     "properties": {
         "title": {"type": "STRING"},
-        "content_pillar": {"type": "STRING", "enum": ["cafe", "everyday_lifestyle", "fashion", "travel", "routine"]},
+        "content_pillar": {
+            "type": "STRING",
+            "enum": ["cafe", "everyday_lifestyle", "fashion", "travel", "routine"],
+        },
         "concept": {"type": "STRING"},
         "hook": {"type": "STRING"},
         "hero_scene_prompt": {"type": "STRING"},
@@ -64,7 +67,8 @@ class GeminiContentProvider:
     def __init__(
         self,
         api_key: str,
-        model: str = "gemini-3.8-flash",
+        model: str = "gemini-3.5-flash-lite",
+        max_output_tokens: int = 1800,
         timeout_seconds: float = 40.0,
         client: httpx.AsyncClient | None = None,
     ) -> None:
@@ -72,8 +76,11 @@ class GeminiContentProvider:
             raise ValueError("LLM_API_KEY is required when LLM_PROVIDER=gemini.")
         if not model:
             raise ValueError("LLM_MODEL is required.")
+        if not 512 <= max_output_tokens <= 4096:
+            raise ValueError("LLM_MAX_OUTPUT_TOKENS must be between 512 and 4096.")
         self.api_key = api_key.strip()
         self.model = model
+        self.max_output_tokens = max_output_tokens
         self.timeout_seconds = timeout_seconds
         self.client = client
 
@@ -97,13 +104,10 @@ class GeminiContentProvider:
                     )
                 }]
             },
-            "contents": [{
-                "role": "user",
-                "parts": [{"text": prompt}],
-            }],
+            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
             "generationConfig": {
                 "temperature": 0.75,
-                "maxOutputTokens": max_output_tokens,
+                "maxOutputTokens": min(max_output_tokens, self.max_output_tokens),
                 "responseMimeType": "application/json",
                 "responseSchema": response_schema,
             },
@@ -124,15 +128,19 @@ class GeminiContentProvider:
                 response = await send(client)
 
         if response.is_error:
-            # Avoid returning provider response bodies that may include request details.
             raise ContentProviderError(f"Gemini API returned HTTP {response.status_code}.")
 
         try:
             data = response.json()
             candidate = data["candidates"][0]
+            finish_reason = candidate.get("finishReason")
+            if finish_reason == "MAX_TOKENS":
+                raise ContentProviderError("Gemini output reached its token limit; no partial script was saved.")
             parts = candidate["content"]["parts"]
             text = "".join(part.get("text", "") for part in parts)
             parsed = json.loads(text)
+        except ContentProviderError:
+            raise
         except (ValueError, KeyError, IndexError, TypeError) as exc:
             raise ContentProviderError("Gemini returned an invalid structured JSON response.") from exc
 
@@ -161,6 +169,8 @@ class GeminiContentProvider:
         required = ("title", "content_pillar", "concept", "hook", "hero_scene_prompt", "why_it_works")
         if any(not isinstance(result.get(key), str) or not result[key].strip() for key in required):
             raise ContentProviderError("Gemini idea response is missing required text fields.")
+        if result["content_pillar"] not in {"cafe", "everyday_lifestyle", "fashion", "travel", "routine"}:
+            raise ContentProviderError("Gemini returned an unsupported content pillar.")
         return result
 
     async def create_script(self, idea: str) -> str:
@@ -178,7 +188,7 @@ class GeminiContentProvider:
             instruction="Generate a publish-ready script and scene plan.",
             prompt=prompt,
             response_schema=SCRIPT_SCHEMA,
-            max_output_tokens=1600,
+            max_output_tokens=self.max_output_tokens,
         )
         required = (
             "hook", "voiceover", "hero_scene_prompt", "scenes",
@@ -219,7 +229,11 @@ class StubContentProvider:
         )
 
 
-def create_content_provider(provider: str, api_key: str, model: str):
+def create_content_provider(provider: str, api_key: str, model: str, max_output_tokens: int = 1800):
     if provider.lower() == "gemini":
-        return GeminiContentProvider(api_key=api_key, model=model)
+        return GeminiContentProvider(
+            api_key=api_key,
+            model=model,
+            max_output_tokens=max_output_tokens,
+        )
     return StubContentProvider()
