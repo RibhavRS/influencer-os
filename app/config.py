@@ -13,6 +13,9 @@ class Settings(BaseSettings):
     video_provider: str = "stub"
     video_provider_api_key: str = ""
     video_provider_model: str = ""
+    replicate_api_token: str = ""
+    replicate_model: str = "wan-video/wan-2.2-i2v-fast"
+    replicate_resolution: str = "480p"
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
@@ -25,6 +28,10 @@ class Settings(BaseSettings):
                 raise ValueError("Production requires a managed PostgreSQL DATABASE_URL.")
             if self.publish_enabled and self.dry_run:
                 raise ValueError("PUBLISH_ENABLED and DRY_RUN conflict; set DRY_RUN=false only after release gates pass.")
+            if self.video_provider == "replicate" and not self.replicate_api_token:
+                raise ValueError("REPLICATE_API_TOKEN is required when VIDEO_PROVIDER=replicate.")
+            if self.replicate_resolution not in {"480p", "720p"}:
+                raise ValueError("REPLICATE_RESOLUTION must be 480p or 720p.")
         return self
 
 
