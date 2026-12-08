@@ -1,18 +1,16 @@
-import re
+"""Async Replicate adapter for Wan 2.2 image-to-video generation."""
 from typing import Any
 
 import httpx
 
 
+class ReplicateProviderError(RuntimeError):
+    pass
+
+
 class ReplicateVideoProvider:
-    """Async adapter for Replicate's Alibaba Wan 3.0 image-to-video API.
-
-    A caller provides a short-lived HTTPS reference-image URL, usually from
-    private object storage. The adapter only submits and polls; orchestration
-    must copy generated output into durable private storage.
-    """
-
-    MODEL = "alibaba/wan-3"
+    MODEL = "wan-video/wan-2.2-i2v-fast"
+    BASE_URL = "https://api.replicate.com/v1"
 
     def __init__(
         self,
@@ -20,14 +18,14 @@ class ReplicateVideoProvider:
         model: str = MODEL,
         resolution: str = "480p",
         client: httpx.AsyncClient | None = None,
-        api_base: str = "https://api.replicate.com/v1",
+        api_base: str = BASE_URL,
     ) -> None:
         if not api_token or len(api_token.strip()) < 10:
             raise ValueError("A valid REPLICATE_API_TOKEN is required.")
-        if not re.fullmatch(r"[a-z0-9.-]+/[a-z0-9.-]+", model):
+        if model.count("/") != 1:
             raise ValueError("Replicate model must use owner/name format.")
-        if resolution not in {"480p", "720p", "1080p"}:
-            raise ValueError("Resolution must be 480p, 720p or 1080p.")
+        if resolution not in {"480p", "720p"}:
+            raise ValueError("Wan 2.2 I2V Fast supports 480p or 720p.")
         self.api_token = api_token.strip()
         self.model = model
         self.resolution = resolution
@@ -38,42 +36,54 @@ class ReplicateVideoProvider:
         return {
             "Authorization": f"Bearer {self.api_token}",
             "Content-Type": "application/json",
-            "Prefer": "wait=1",
+            "Prefer": "wait=5",
+            "Cancel-After": "5m",
+        }
+
+    @staticmethod
+    def build_input(
+        prompt: str,
+        reference_image_url: str,
+        num_frames: int = 81,
+        resolution: str = "480p",
+    ) -> dict[str, Any]:
+        if not prompt or not prompt.strip():
+            raise ValueError("Prompt cannot be blank.")
+        if not reference_image_url.startswith("https://"):
+            raise ValueError("Reference image must be a publicly accessible HTTPS URL.")
+        if not 81 <= num_frames <= 121:
+            raise ValueError("Wan 2.2 I2V Fast accepts 81–121 frames.")
+        if resolution not in {"480p", "720p"}:
+            raise ValueError("Resolution must be 480p or 720p.")
+        return {
+            "image": reference_image_url,
+            "prompt": prompt.strip(),
+            "go_fast": True,
+            "num_frames": num_frames,
+            "resolution": resolution,
+            "aspect_ratio": "9:16",
+            "frames_per_second": 16,
+            "interpolate_output": False,
+            "sample_shift": 12,
         }
 
     async def submit(
         self,
         prompt: str,
         reference_image_url: str,
-        duration_seconds: int = 5,
-        negative_prompt: str = "",
+        num_frames: int = 81,
     ) -> dict[str, Any]:
-        if not prompt.strip():
-            raise ValueError("Prompt cannot be blank.")
-        if not reference_image_url.startswith("https://"):
-            raise ValueError("Reference image must be a publicly accessible HTTPS URL.")
-        if not 2 <= duration_seconds <= 30:
-            raise ValueError("Wan 3.0 supports 2–30 second clips.")
-
         model_owner, model_name = self.model.split("/", maxsplit=1)
-        payload: dict[str, Any] = {
-            "input": {
-                "prompt": prompt.strip(),
-                "image": reference_image_url,
-                "resolution": self.resolution,
-                "duration": duration_seconds,
-                "enable_prompt_expansion": True,
-            }
+        payload = {
+            "input": self.build_input(
+                prompt, reference_image_url, num_frames, self.resolution
+            )
         }
-        if negative_prompt.strip():
-            payload["input"]["negative_prompt"] = negative_prompt.strip()
+        url = f"{self.api_base}/models/{model_owner}/{model_name}/predictions"
 
         async def _request(client: httpx.AsyncClient):
             return await client.post(
-                f"{self.api_base}/models/{model_owner}/{model_name}/predictions",
-                headers=self._headers(),
-                json=payload,
-                timeout=45.0,
+                url, headers=self._headers(), json=payload, timeout=45.0
             )
 
         if self.client:
@@ -82,10 +92,13 @@ class ReplicateVideoProvider:
             async with httpx.AsyncClient() as client:
                 response = await _request(client)
 
-        response.raise_for_status()
+        if response.is_error:
+            raise ReplicateProviderError(
+                f"Replicate create prediction failed ({response.status_code}): {response.text[:1000]}"
+            )
         prediction = response.json()
         if not prediction.get("id") or not prediction.get("urls", {}).get("get"):
-            raise RuntimeError("Replicate returned an incomplete prediction response.")
+            raise ReplicateProviderError("Replicate returned an incomplete prediction response.")
         return {
             "provider": "replicate",
             "model": self.model,
@@ -93,8 +106,10 @@ class ReplicateVideoProvider:
             "status": prediction.get("status", "starting"),
             "poll_url": prediction["urls"]["get"],
             "created_at": prediction.get("created_at"),
-            "estimated_resolution": self.resolution,
-            "duration_seconds": duration_seconds,
+            "resolution": self.resolution,
+            "aspect_ratio": "9:16",
+            "num_frames": num_frames,
+            "estimated_duration_seconds": (num_frames - 1) / 16,
         }
 
     async def poll(self, poll_url: str) -> dict[str, Any]:
@@ -111,14 +126,17 @@ class ReplicateVideoProvider:
             async with httpx.AsyncClient() as client:
                 response = await _request(client)
 
-        response.raise_for_status()
+        if response.is_error:
+            raise ReplicateProviderError(
+                f"Replicate prediction lookup failed ({response.status_code}): {response.text[:1000]}"
+            )
         prediction = response.json()
         status = prediction.get("status")
         if status not in {"starting", "processing", "succeeded", "failed", "canceled"}:
-            raise RuntimeError(f"Unexpected Replicate prediction status: {status!r}")
+            raise ReplicateProviderError(f"Unexpected Replicate prediction status: {status!r}")
         output = prediction.get("output")
         output_url = output if isinstance(output, str) else None
-        if isinstance(output, list) and output:
+        if isinstance(output, list):
             output_url = next((item for item in output if isinstance(item, str)), None)
         return {
             "provider": "replicate",
