@@ -7,8 +7,11 @@ service_name = "influencer-os-api"
 image_uri                = ""
 deploy_service           = false
 enable_live_automation   = false
+enable_daily_scheduler   = false
 enable_public_publishing = false
 service_base_url         = ""
+# Optional Cloud Run invoker for a manual health/smoke-test identity.
+api_invoker_member       = ""
 
 r2_endpoint = "https://REPLACE_WITH_CLOUDFLARE_ACCOUNT_ID.r2.cloudflarestorage.com"
 r2_bucket   = "influenceros"
