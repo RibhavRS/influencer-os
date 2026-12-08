@@ -16,7 +16,7 @@ from app.models import ContentJob, JobStatus
 from app.providers import ContentProviderError, get_content_provider
 from app.vertex_content_provider import VertexContentProvider
 from app.schemas import IdeaRequest, JobCreate, VideoGenerateRequest, VideoPollTask
-from app.security import require_cloud_task_identity, require_token
+from app.security import require_cloud_scheduler_identity, require_cloud_task_identity, require_token
 from app.storage import ObjectStorage, ObjectStorageNotConfigured
 from app.video_providers import ReplicateVideoProvider
 
@@ -215,6 +215,93 @@ async def run_daily_content(db: Session = Depends(get_db)):
         "estimated_generation_reserve_inr": job.estimated_cost_inr,
         "trend_research_included": False,
         "next": "video_generation",
+    }
+
+
+@app.post(
+    "/internal/scheduler/daily-content",
+    dependencies=[Depends(require_cloud_scheduler_identity)],
+)
+async def run_scheduled_daily_content(db: Session = Depends(get_db)):
+    """Cloud Scheduler entrypoint: ideate, script, then submit the single budgeted video scene."""
+    plan = await run_daily_content(db)
+    job = db.get(ContentJob, plan["id"])
+    if job is None:
+        raise HTTPException(status_code=500, detail="Daily job disappeared after planning.")
+
+    receipts = dict(job.publish_receipts or {})
+    existing_video = receipts.get("video_generation")
+    if existing_video:
+        return {
+            "id": job.id,
+            "status": job.status.value,
+            "daily_plan": plan,
+            "video_generation": existing_video,
+            "duplicate": True,
+            "next": "poll_or_continue_existing_generation",
+        }
+
+    if settings.video_provider != "replicate" or not settings.replicate_api_token:
+        return {
+            "id": job.id,
+            "status": job.status.value,
+            "daily_plan": plan,
+            "next": "configure_video_provider",
+            "message": "Daily idea and script are ready; video generation is not configured.",
+        }
+    if not settings.aanya_reference_object_uri:
+        return {
+            "id": job.id,
+            "status": job.status.value,
+            "daily_plan": plan,
+            "next": "upload_aanya_reference",
+            "message": "Upload Aanya's approved master reference image to private R2 and set AANYA_REFERENCE_OBJECT_URI.",
+        }
+
+    package = _script_package(job.script)
+    scenes = package.get("scenes") if isinstance(package, dict) else None
+    scene = next(
+        (
+            item for item in (scenes or [])
+            if isinstance(item, dict) and item.get("scene_type") == "image_to_video"
+        ),
+        None,
+    )
+    if not scene:
+        raise HTTPException(status_code=422, detail="Script has no image_to_video scene.")
+
+    try:
+        storage = ObjectStorage()
+        reference_url = await asyncio.to_thread(
+            storage.create_download_url,
+            settings.aanya_reference_object_uri,
+            900,
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Could not create a short-lived Aanya reference URL: {str(exc)[:400]}",
+        ) from exc
+
+    prompt = scene.get("generation_prompt", "")
+    if not isinstance(prompt, str) or len(prompt.strip()) < 12:
+        raise HTTPException(status_code=422, detail="Generated scene prompt is missing or too short.")
+
+    video_result = await generate_video(
+        job.id,
+        VideoGenerateRequest(
+            prompt=prompt,
+            reference_image_url=reference_url,
+            duration_seconds=5,
+        ),
+        db,
+    )
+    return {
+        "id": job.id,
+        "status": video_result["status"],
+        "daily_plan": plan,
+        "video_generation": video_result.get("video_generation"),
+        "next": "cloud_task_polling" if settings.cloud_tasks_enabled else "manual_video_poll",
     }
 
 
