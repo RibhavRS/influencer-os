@@ -106,6 +106,7 @@ service_base_url         = "CLOUD_RUN_SERVICE_URL_FROM_STAGE_1"
 enable_live_automation   = true
 enable_daily_scheduler   = false
 enable_public_publishing = false
+scheduler_test_impersonator_member = "user:YOUR_GOOGLE_ACCOUNT_EMAIL"
 
 r2_endpoint = "https://YOUR_ACCOUNT_ID.r2.cloudflarestorage.com"
 r2_bucket = "influenceros"
