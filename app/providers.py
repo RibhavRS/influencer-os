@@ -266,7 +266,12 @@ class StubScriptProvider:
     async def create_script(self, idea: str) -> dict[str, Any]:
         return validate_script({
             "hook": "POV: you found a little pause in the day",
-            "voiceover": f"Today, Aanya explores {idea}. Sometimes the simplest moments make the loveliest memories.",
+            "voiceover": "Sometimes, the best part of the day is taking a little pause. A warm coffee, a cosy corner, and nowhere else to be.",
+            "voiceover_segments": [
+                "Sometimes, the best part of the day is taking a little pause.",
+                "A warm coffee, a cosy corner,",
+                "and nowhere else to be.",
+            ],
             "scenes": [
                 {
                     "scene_number": 1,
