@@ -400,14 +400,16 @@ async def _process_publish(job_id: str, attempt: int, db: Session) -> dict[str, 
         publishing["status"] = "reconciliation_required"
         job.status = JobStatus.RECONCILIATION_REQUIRED
         job.error = "One or more platform actions have uncertain outcomes; reconcile before any new publish attempt."
-    elif "failed" in statuses:
+    elif all(status in {"completed", "failed"} for status in statuses):
+        # A partial failure is terminal only after the other destination has
+        # also completed or failed; keep polling a still-processing platform.
         publishing["status"] = "partial_failure"
         job.status = JobStatus.FAILED
         job.error = "At least one platform rejected the content; successful platform receipts have been retained."
     else:
         publishing["status"] = "in_progress"
         job.status = JobStatus.PUBLISHING
-        pending = pending or any(status not in {"completed", "failed"} for status in statuses)
+        pending = True
 
     task = None
     if pending and not reconciliation_required and job.status == JobStatus.PUBLISHING:
