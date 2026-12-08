@@ -21,6 +21,30 @@ class JobStatus(str, enum.Enum):
     BLOCKED_BUDGET = "BLOCKED_BUDGET"
 
 
+class MusicAsset(Base):
+    __tablename__ = "music_assets"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    track_id: Mapped[str] = mapped_column(String(100), unique=True, index=True)
+    title: Mapped[str] = mapped_column(String(200))
+    object_uri: Mapped[str] = mapped_column(Text)
+    content_type: Mapped[str] = mapped_column(String(80))
+    source_url: Mapped[str] = mapped_column(Text)
+    licence_url: Mapped[str] = mapped_column(Text)
+    evidence_uri: Mapped[str] = mapped_column(Text)
+    permitted_platforms: Mapped[list] = mapped_column(JSON)
+    mood_tags: Mapped[list] = mapped_column(JSON, default=list)
+    commercial_use_allowed: Mapped[bool] = mapped_column(default=False)
+    attribution_required: Mapped[bool] = mapped_column(default=False)
+    attribution_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    valid_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    active: Mapped[bool] = mapped_column(default=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+    )
+
+
 class ContentJob(Base):
     __tablename__ = "content_jobs"
 
