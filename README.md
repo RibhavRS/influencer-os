@@ -10,19 +10,19 @@ Implemented:
 - FastAPI API and protected job endpoints.
 - PostgreSQL-compatible SQLAlchemy job persistence.
 - Idempotent job creation and a monthly estimated-cost guard.
-- Script-provider stub and explicit unconfigured video-provider failure.
-- FFprobe media inspection utility and initial rendering helper.
+- Script-provider stub and a Replicate Wan 2.2 async image-to-video adapter (integration into job orchestration remains pending).
+- FFmpeg rendering helper that burns captions into pixels and writes a hash-linked render receipt; FFprobe QC checks that receipt and media streams.
 - Docker container definition.
-- n8n workflow reference template.
+- Cross-platform music-licence validation primitive and an inactive n8n workflow reference template.
 - GitHub Actions CI and initial API tests.
 - Cloud deployment, content profile and production-gate documentation.
 
 Pending:
 - Real daily idea research and LLM adapter.
-- Asynchronous image-reference video-generation adapter.
+- Wiring the Replicate adapter into persisted async job orchestration and private object storage.
 - TTS adapter and voice configuration.
 - Private cloud object-storage integration.
-- Caption generation and proof that captions are burned into the final MP4.
+- Speech transcription/caption generation; renderer burn-in and receipt checks are implemented, but full media acceptance tests remain pending.
 - Cross-platform music licence catalogue.
 - Meta and YouTube publisher adapters, retries and reconciliation.
 - Cloud resources, secrets and deployment.
