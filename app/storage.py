@@ -143,6 +143,24 @@ class ObjectStorage:
             raise ValueError("Stored object is empty.")
         return data
 
+    def create_upload_url(self, object_key: str, content_type: str, expires_in: int = 900) -> tuple[str, str]:
+        """Create a short-lived private R2 PUT URL for a licensed audio track."""
+        if content_type not in self.ALLOWED_AUDIO_TYPES:
+            raise ValueError("Music uploads must be MP3 or WAV audio.")
+        if not 60 <= expires_in <= 3600:
+            raise ValueError("Upload URL expiry must be between 60 and 3600 seconds.")
+        key = self._key(object_key)
+        url = self.client.generate_presigned_url(
+            "put_object",
+            Params={
+                "Bucket": self.bucket,
+                "Key": key,
+                "ContentType": content_type,
+            },
+            ExpiresIn=expires_in,
+        )
+        return f"s3://{self.bucket}/{key}", url
+
     def create_download_url(self, object_uri: str, expires_in: int = 900) -> str:
         prefix = f"s3://{self.bucket}/"
         if not object_uri.startswith(prefix):
