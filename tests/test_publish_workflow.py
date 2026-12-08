@@ -54,9 +54,21 @@ class FakeInstagram:
 
 
 class FakeYouTube:
-    def __init__(self, error=None):
+    def __init__(self, error=None, processing_statuses=None):
         self.error = error
         self.uploads = 0
+        self.processing_statuses = list(processing_statuses or ["succeeded"])
+        self.processing_checks = 0
+
+    def get_processing_status(self, video_id):
+        assert video_id == "aanyaShort001"
+        self.processing_checks += 1
+        state = self.processing_statuses.pop(0) if self.processing_statuses else "succeeded"
+        return {
+            "video_id": video_id,
+            "processing_status": state,
+            "upload_status": "processed" if state == "succeeded" else "uploaded",
+        }
 
     def upload_short(self, video_bytes, **kwargs):
         self.uploads += 1
@@ -205,6 +217,77 @@ def test_instagram_processing_is_retried_without_reuploading_youtube(monkeypatch
         assert second["status"] == "PUBLISHED"
         assert second["instagram"]["status"] == "published"
         assert second["youtube"]["status"] == "published"
+        assert youtube.uploads == 1
+        assert instagram.created == 1
+        assert instagram.published == 1
+        assert retry_calls == [(job_id, 1, 30)]
+    finally:
+        db.close()
+
+
+
+def test_youtube_processing_is_polled_without_a_second_upload(monkeypatch):
+    _enable_publish(monkeypatch)
+    db, job_id = _make_job()
+    storage = FakeStorage()
+    instagram = FakeInstagram()
+    youtube = FakeYouTube(processing_statuses=["processing", "succeeded"])
+    retry_calls = []
+    monkeypatch.setattr(workflow, "ObjectStorage", lambda: storage)
+    monkeypatch.setattr(workflow, "InstagramReelsPublisher", lambda *a, **k: instagram)
+    monkeypatch.setattr(workflow, "YouTubeShortsPublisher", lambda **k: youtube)
+    monkeypatch.setattr(
+        workflow,
+        "_schedule_retry",
+        lambda job_id, attempt, delay: retry_calls.append((job_id, attempt, delay)) or {"task_name": "publish-retry"},
+    )
+
+    try:
+        first = asyncio.run(workflow.publish_qc_approved_job(job_id, 1, db))
+        assert first["status"] == "PUBLISHING"
+        assert first["instagram"]["status"] == "published"
+        assert first["youtube"]["status"] == "processing"
+        assert youtube.uploads == 1
+        assert first["next_task"]["task_name"] == "publish-retry"
+
+        second = asyncio.run(workflow.publish_qc_approved_job(job_id, 2, db))
+        assert second["status"] == "PUBLISHED"
+        assert second["youtube"]["status"] == "published"
+        assert youtube.uploads == 1
+        assert youtube.processing_checks == 2
+        assert retry_calls == [(job_id, 1, 30)]
+    finally:
+        db.close()
+
+
+def test_safe_instagram_processing_continues_when_youtube_needs_reconciliation(monkeypatch):
+    _enable_publish(monkeypatch)
+    db, job_id = _make_job()
+    storage = FakeStorage()
+    instagram = FakeInstagram(status="IN_PROGRESS")
+    youtube = FakeYouTube(error=RuntimeError("socket reset after upload request"))
+    retry_calls = []
+    monkeypatch.setattr(workflow, "ObjectStorage", lambda: storage)
+    monkeypatch.setattr(workflow, "InstagramReelsPublisher", lambda *a, **k: instagram)
+    monkeypatch.setattr(workflow, "YouTubeShortsPublisher", lambda **k: youtube)
+    monkeypatch.setattr(
+        workflow,
+        "_schedule_retry",
+        lambda job_id, attempt, delay: retry_calls.append((job_id, attempt, delay)) or {"task_name": "publish-retry"},
+    )
+
+    try:
+        first = asyncio.run(workflow.publish_qc_approved_job(job_id, 1, db))
+        assert first["status"] == "RECONCILIATION_REQUIRED"
+        assert first["instagram"]["status"] == "awaiting_processing"
+        assert first["youtube"]["status"] == "reconciliation_required"
+        assert first["next_task"]["task_name"] == "publish-retry"
+
+        instagram.status = "FINISHED"
+        second = asyncio.run(workflow.publish_qc_approved_job(job_id, 2, db))
+        assert second["status"] == "RECONCILIATION_REQUIRED"
+        assert second["instagram"]["status"] == "published"
+        assert second["youtube"]["status"] == "reconciliation_required"
         assert youtube.uploads == 1
         assert instagram.created == 1
         assert instagram.published == 1
