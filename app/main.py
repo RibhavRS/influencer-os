@@ -8,17 +8,30 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.cloud_tasks import CloudTaskDispatcher
 from app.db import Base, engine, get_db
 from app.models import ContentJob, JobStatus
 from app.providers import ContentProviderError, get_content_provider
 from app.schemas import IdeaRequest, JobCreate, VideoGenerateRequest
-from app.security import require_token
+from app.security import require_cloud_task_identity, require_token
 from app.storage import ObjectStorage, ObjectStorageNotConfigured
 from app.video_providers import ReplicateVideoProvider
 
 Base.metadata.create_all(bind=engine)
 app = FastAPI(title="InfluencerOS API", version="0.6.0")
 content_provider = get_content_provider()
+
+def get_cloud_task_dispatcher():
+    if not settings.cloud_tasks_enabled:
+        return None
+    return CloudTaskDispatcher()
+
+
+def enqueue_video_poll(job_id: str, attempt: int, delay_seconds: int = 20):
+    dispatcher = get_cloud_task_dispatcher()
+    if dispatcher is None:
+        return None
+    return dispatcher.enqueue_video_poll(job_id, attempt, delay_seconds)
 
 
 def get_video_provider():
@@ -229,6 +242,23 @@ async def generate_video(
     }
     job.publish_receipts = receipts
     db.commit()
+
+    # Cloud Tasks keeps polling alive even when Cloud Run scales to zero.
+    if settings.cloud_tasks_enabled:
+        try:
+            task = enqueue_video_poll(job.id, attempt=1, delay_seconds=20)
+        except Exception as exc:
+            job.error = (
+                "Video generation was submitted, but the first polling task "
+                f"could not be enqueued: {str(exc)[:400]}"
+            )
+            db.commit()
+            raise HTTPException(status_code=503, detail=job.error) from exc
+        receipts["video_generation"]["poll_attempt"] = 1
+        receipts["video_generation"]["poll_task"] = task
+        job.publish_receipts = receipts
+        db.commit()
+
     return {
         "id": job.id,
         "status": job.status.value,
@@ -236,11 +266,23 @@ async def generate_video(
     }
 
 
-@app.post("/v1/jobs/{job_id}/video/poll", dependencies=[Depends(require_token)])
-async def poll_video_generation(job_id: str, db: Session = Depends(get_db)):
+async def _process_video_poll(
+    job_id: str,
+    db: Session,
+    task_attempt: int | None = None,
+):
     job = db.get(ContentJob, job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
+
+    if job.status in {JobStatus.EDITING, JobStatus.QC_PASSED, JobStatus.PUBLISHING, JobStatus.PUBLISHED}:
+        return {
+            "id": job.id,
+            "status": job.status.value,
+            "final_video_uri": job.final_video_uri,
+            "duplicate": True,
+            "next": "continue_render_pipeline" if job.status == JobStatus.EDITING else "already_advanced",
+        }
 
     receipts = dict(job.publish_receipts or {})
     previous = receipts.get("video_generation")
@@ -250,6 +292,10 @@ async def poll_video_generation(job_id: str, db: Session = Depends(get_db)):
             detail="No video generation prediction exists for this job.",
         )
 
+    current_attempt = task_attempt or int(previous.get("poll_attempt", 1))
+
+    # A provider may have succeeded while the R2 copy failed. Reuse the stored
+    # output URL on retry rather than polling or submitting another prediction.
     if previous.get("status") == "succeeded" and previous.get("output_url"):
         result = previous
     else:
@@ -276,6 +322,9 @@ async def poll_video_generation(job_id: str, db: Session = Depends(get_db)):
     receipts["video_generation"] = updated
     job.publish_receipts = receipts
 
+    should_retry = False
+    retry_delay = 20
+
     if result["status"] == "succeeded":
         if updated.get("stored_uri"):
             job.final_video_uri = updated["stored_uri"]
@@ -293,6 +342,8 @@ async def poll_video_generation(job_id: str, db: Session = Depends(get_db)):
                     f"jobs/{job.id}/scene-01.mp4",
                 )
                 updated["stored_uri"] = stored_uri
+                # Do not retain the time-limited Replicate output URL after a
+                # durable private copy has been verified by the object store.
                 updated["output_url"] = None
                 receipts["video_generation"] = updated
                 job.publish_receipts = receipts
@@ -300,8 +351,12 @@ async def poll_video_generation(job_id: str, db: Session = Depends(get_db)):
                 job.status = JobStatus.EDITING
                 job.error = None
             except Exception as exc:
+                # Keep the temporary URL for a bounded storage retry; never
+                # submit another paid generation for this job.
                 job.status = JobStatus.STORAGE_PENDING
                 job.error = f"Generated clip awaits private storage: {str(exc)[:500]}"
+                should_retry = True
+                retry_delay = 45
     elif result["status"] in {"failed", "canceled"}:
         job.status = JobStatus.FAILED
         job.error = str(
@@ -309,6 +364,31 @@ async def poll_video_generation(job_id: str, db: Session = Depends(get_db)):
         )
     else:
         job.status = JobStatus.GENERATING
+        should_retry = True
+        retry_delay = 20
+
+    if should_retry and settings.cloud_tasks_enabled:
+        next_attempt = current_attempt + 1
+        if next_attempt > settings.cloud_tasks_max_video_poll_attempts:
+            job.status = JobStatus.RECONCILIATION_REQUIRED
+            job.error = (
+                f"Video task retry limit ({settings.cloud_tasks_max_video_poll_attempts}) "
+                "reached. Reconcile provider/storage state before resuming."
+            )
+        else:
+            try:
+                task = enqueue_video_poll(job.id, next_attempt, retry_delay)
+            except Exception as exc:
+                job.error = (
+                    "The video stage remains pending, but the next Cloud Task "
+                    f"could not be enqueued: {str(exc)[:400]}"
+                )
+                db.commit()
+                raise HTTPException(status_code=503, detail=job.error) from exc
+            updated["poll_attempt"] = next_attempt
+            updated["poll_task"] = task
+            receipts["video_generation"] = updated
+            job.publish_receipts = receipts
 
     db.commit()
     return {
@@ -317,8 +397,26 @@ async def poll_video_generation(job_id: str, db: Session = Depends(get_db)):
         "final_video_uri": job.final_video_uri,
         "video_generation": receipts["video_generation"],
         "error": job.error,
-        "next": "render_and_qc" if job.status == JobStatus.EDITING else "poll_or_reconcile",
+        "next": (
+            "render_and_qc" if job.status == JobStatus.EDITING
+            else "cloud_task_scheduled" if should_retry and settings.cloud_tasks_enabled
+            else "poll_or_reconcile" if should_retry
+            else "terminal"
+        ),
     }
+
+
+@app.post("/v1/jobs/{job_id}/video/poll", dependencies=[Depends(require_token)])
+async def poll_video_generation(job_id: str, db: Session = Depends(get_db)):
+    return await _process_video_poll(job_id, db)
+
+
+@app.post(
+    "/internal/tasks/video-poll",
+    dependencies=[Depends(require_cloud_task_identity)],
+)
+async def run_cloud_video_poll(payload: VideoPollTask, db: Session = Depends(get_db)):
+    return await _process_video_poll(payload.job_id, db, payload.attempt)
 
 
 @app.get("/v1/jobs/{job_id}", dependencies=[Depends(require_token)])
