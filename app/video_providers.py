@@ -5,18 +5,19 @@ import httpx
 
 
 class ReplicateVideoProvider:
-    """Async adapter for Replicate model predictions.
+    """Async adapter for Replicate's Alibaba Wan 3.0 image-to-video API.
 
-    Default model: wan-video/wan-2.2-i2v-fast. A caller must provide a public
-    HTTPS reference-image URL, normally a short-lived object-storage URL.
-    This class only submits/polls predictions; it never downloads generated
-    media or publishes posts.
+    A caller provides a short-lived HTTPS reference-image URL, usually from
+    private object storage. The adapter only submits and polls; orchestration
+    must copy generated output into durable private storage.
     """
+
+    MODEL = "alibaba/wan-3"
 
     def __init__(
         self,
         api_token: str,
-        model: str = "wan-video/wan-2.2-i2v-fast",
+        model: str = MODEL,
         resolution: str = "480p",
         client: httpx.AsyncClient | None = None,
         api_base: str = "https://api.replicate.com/v1",
@@ -25,8 +26,8 @@ class ReplicateVideoProvider:
             raise ValueError("A valid REPLICATE_API_TOKEN is required.")
         if not re.fullmatch(r"[a-z0-9.-]+/[a-z0-9.-]+", model):
             raise ValueError("Replicate model must use owner/name format.")
-        if resolution not in {"480p", "720p"}:
-            raise ValueError("Resolution must be 480p or 720p.")
+        if resolution not in {"480p", "720p", "1080p"}:
+            raise ValueError("Resolution must be 480p, 720p or 1080p.")
         self.api_token = api_token.strip()
         self.model = model
         self.resolution = resolution
@@ -37,42 +38,42 @@ class ReplicateVideoProvider:
         return {
             "Authorization": f"Bearer {self.api_token}",
             "Content-Type": "application/json",
+            "Prefer": "wait=1",
         }
 
     async def submit(
         self,
         prompt: str,
         reference_image_url: str,
-        num_frames: int = 81,
-        seed: int | None = None,
+        duration_seconds: int = 5,
+        negative_prompt: str = "",
     ) -> dict[str, Any]:
         if not prompt.strip():
             raise ValueError("Prompt cannot be blank.")
         if not reference_image_url.startswith("https://"):
             raise ValueError("Reference image must be a publicly accessible HTTPS URL.")
-        if num_frames not in {81, 97, 113, 121}:
-            raise ValueError("num_frames must be 81, 97, 113 or 121.")
+        if not 2 <= duration_seconds <= 30:
+            raise ValueError("Wan 3.0 supports 2–30 second clips.")
 
+        model_owner, model_name = self.model.split("/", maxsplit=1)
         payload: dict[str, Any] = {
             "input": {
                 "prompt": prompt.strip(),
                 "image": reference_image_url,
-                "num_frames": num_frames,
                 "resolution": self.resolution,
-                "frames_per_second": 16,
-                "go_fast": True,
-                "interpolate_output": False,
+                "duration": duration_seconds,
+                "enable_prompt_expansion": True,
             }
         }
-        if seed is not None:
-            payload["input"]["seed"] = seed
+        if negative_prompt.strip():
+            payload["input"]["negative_prompt"] = negative_prompt.strip()
 
         async def _request(client: httpx.AsyncClient):
             return await client.post(
-                f"{self.api_base}/models/{self.model}/predictions",
+                f"{self.api_base}/models/{model_owner}/{model_name}/predictions",
                 headers=self._headers(),
                 json=payload,
-                timeout=30.0,
+                timeout=45.0,
             )
 
         if self.client:
@@ -93,7 +94,7 @@ class ReplicateVideoProvider:
             "poll_url": prediction["urls"]["get"],
             "created_at": prediction.get("created_at"),
             "estimated_resolution": self.resolution,
-            "num_frames": num_frames,
+            "duration_seconds": duration_seconds,
         }
 
     async def poll(self, poll_url: str) -> dict[str, Any]:
@@ -118,7 +119,7 @@ class ReplicateVideoProvider:
         output = prediction.get("output")
         output_url = output if isinstance(output, str) else None
         if isinstance(output, list) and output:
-            output_url = output[0] if isinstance(output[0], str) else None
+            output_url = next((item for item in output if isinstance(item, str)), None)
         return {
             "provider": "replicate",
             "prediction_id": prediction.get("id"),
