@@ -82,15 +82,20 @@ async def publish_qc_approved_job(
         return {"id": job.id, "status": job.status.value, "duplicate": True}
     if job.status not in {JobStatus.QC_PASSED, JobStatus.PUBLISHING, JobStatus.RECONCILIATION_REQUIRED}:
         raise ValueError(f"Job cannot publish from state {job.status.value}.")
-    if job.status == JobStatus.RECONCILIATION_REQUIRED:
-        return {
-            "id": job.id,
-            "status": job.status.value,
-            "next": "manual_reconciliation_required",
-            "duplicate": True,
-        }
-
     receipts = dict(job.publish_receipts or {})
+    if job.status == JobStatus.RECONCILIATION_REQUIRED:
+        prior = receipts.get("publishing") or {}
+        prior_ig = receipts.get("instagram") or {}
+        prior_yt = receipts.get("youtube") or {}
+        safe_ig_poll = prior_ig.get("status") in {"container_created", "awaiting_processing", "permalink_pending"}
+        safe_yt_poll = prior_yt.get("status") in {"uploaded", "processing"}
+        if not (safe_ig_poll or safe_yt_poll):
+            return {
+                "id": job.id,
+                "status": job.status.value,
+                "next": "manual_reconciliation_required",
+                "duplicate": True,
+            }
     render = receipts.get("render") or {}
     if render.get("status") != "qc_passed" or not render.get("final_video_uri"):
         raise ValueError("Publishing requires a QC-passed final master stored in private R2.")
@@ -102,10 +107,11 @@ async def publish_qc_approved_job(
     ig = receipts.get("instagram") or {}
     yt = receipts.get("youtube") or {}
     waiting_for_instagram = False
+    waiting_for_youtube = False
     reconciliation_error: str | None = None
 
     # YouTube: persist upload intent before the irreversible resumable upload.
-    if yt.get("status") not in {"uploaded", "processing", "published"}:
+    if yt.get("status") not in {"uploaded", "processing", "published", "failed", "reconciliation_required"}:
         if yt.get("status") in {"upload_intent", "reconciliation_required"}:
             reconciliation_error = "YouTube upload outcome is ambiguous; reconcile in YouTube Studio before retry."
             yt["status"] = "reconciliation_required"
@@ -161,6 +167,41 @@ async def publish_qc_approved_job(
             job.publish_receipts = receipts
             db.commit()
 
+    # YouTube processing: videos.insert can return before the platform has
+    # finished processing the file. Poll the read-only state on every retry;
+    # never upload again once a video ID has been persisted.
+    if yt.get("status") in {"uploaded", "processing"}:
+        publisher = YouTubeShortsPublisher(
+            client_id=settings.youtube_client_id,
+            client_secret=settings.youtube_client_secret,
+            refresh_token=settings.youtube_refresh_token,
+        )
+        try:
+            state = await asyncio.to_thread(
+                publisher.get_processing_status,
+                yt["video_id"],
+            )
+        except Exception as exc:
+            yt["status"] = "processing"
+            yt["processing_error"] = str(exc)[:800]
+            waiting_for_youtube = True
+        else:
+            yt["processing_status"] = state["processing_status"]
+            yt["upload_status"] = state["upload_status"]
+            yt["last_processing_check"] = datetime.now(timezone.utc).isoformat()
+            if state["processing_status"] in {"succeeded", "processed"} or state["upload_status"] == "processed":
+                yt["status"] = "published"
+                yt["processed_at"] = datetime.now(timezone.utc).isoformat()
+            elif state["processing_status"] == "failed" or state["upload_status"] == "failed":
+                yt["status"] = "failed"
+                yt["error"] = "YouTube reported a failed processing state."
+            else:
+                yt["status"] = "processing"
+                waiting_for_youtube = True
+        receipts["youtube"] = yt
+        job.publish_receipts = receipts
+        db.commit()
+
     # Instagram: creating a container is safe to query but may be ambiguous on
     # timeout. Once media_publish has been attempted, never call it again blindly.
     ig_publisher = InstagramReelsPublisher(
@@ -169,7 +210,7 @@ async def publish_qc_approved_job(
         graph_version=settings.meta_graph_api_version,
     )
 
-    if ig.get("status") not in {"published", "permalink_pending", "awaiting_processing"}:
+    if ig.get("status") not in {"published", "permalink_pending", "awaiting_processing", "failed", "reconciliation_required"}:
         if ig.get("status") in {"container_creation_pending", "publish_intent", "reconciliation_required"}:
             ig["status"] = "reconciliation_required"
             ig["error"] = "Instagram operation outcome is ambiguous; reconcile the container/media in Meta before retry."
@@ -273,22 +314,13 @@ async def publish_qc_approved_job(
     receipts["publishing_attempt"] = attempt
     job.publish_receipts = receipts
 
-    if reconciliation_error or any(
+    unresolved = reconciliation_error or any(
         value.get("status") == "reconciliation_required"
         for value in (ig, yt)
-    ):
-        job.status = JobStatus.RECONCILIATION_REQUIRED
-        job.error = reconciliation_error or "A platform upload requires manual reconciliation."
-        db.commit()
-        return {
-            "id": job.id,
-            "status": job.status.value,
-            "instagram": ig,
-            "youtube": yt,
-            "next": "manual_reconciliation_required",
-        }
+    )
+    pending_safe_poll = waiting_for_instagram or waiting_for_youtube
 
-    if ig.get("status") == "published" and yt.get("status") == "uploaded":
+    if ig.get("status") == "published" and yt.get("status") == "published":
         job.status = JobStatus.PUBLISHED
         job.error = None
         db.commit()
@@ -300,15 +332,39 @@ async def publish_qc_approved_job(
             "next": "complete",
         }
 
-    job.status = JobStatus.PUBLISHING
-    job.error = None
     task = None
-    if waiting_for_instagram:
-        if attempt >= 20:
-            job.status = JobStatus.RECONCILIATION_REQUIRED
-            job.error = "Instagram container/permalink did not reach a final state within 20 attempts."
+    if pending_safe_poll and attempt < 20:
+        task = await asyncio.to_thread(_schedule_retry, job.id, attempt, 30)
+
+    if unresolved:
+        job.status = JobStatus.RECONCILIATION_REQUIRED
+        job.error = reconciliation_error or "A platform upload requires manual reconciliation."
+        if pending_safe_poll and task:
+            job.error += " Safe polling of the other destination will continue."
+        db.commit()
+        return {
+            "id": job.id,
+            "status": job.status.value,
+            "instagram": ig,
+            "youtube": yt,
+            "next_task": task,
+            "next": "manual_reconciliation_required" if not pending_safe_poll else "reconcile_and_continue_polling",
+        }
+
+    if "failed" in {ig.get("status"), yt.get("status")}:
+        if pending_safe_poll and task:
+            job.status = JobStatus.PUBLISHING
+            job.error = "One destination failed; the other destination remains in safe processing."
         else:
-            task = await asyncio.to_thread(_schedule_retry, job.id, attempt, 30)
+            job.status = JobStatus.FAILED
+            job.error = "At least one platform failed; successful platform receipts have been retained."
+    else:
+        job.status = JobStatus.PUBLISHING
+        job.error = None
+        if pending_safe_poll and attempt >= 20:
+            job.status = JobStatus.RECONCILIATION_REQUIRED
+            job.error = "Platform processing did not reach a final state within 20 attempts."
+
     db.commit()
     return {
         "id": job.id,
