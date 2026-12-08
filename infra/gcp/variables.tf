@@ -49,7 +49,7 @@ variable "scheduler_test_impersonator_member" {
 }
 
 variable "enable_live_automation" {
-  description = "Enable Replicate/Vertex providers and Cloud Tasks + daily Cloud Scheduler after smoke tests."
+  description = "Enable Replicate/Vertex providers, Cloud Tasks and the authenticated Scheduler callback. The recurring daily job is controlled separately."
   type        = bool
   default     = false
   validation {
