@@ -31,6 +31,7 @@ def secure_production_settings(**overrides):
         "cloud_scheduler_service_account_email": "scheduler@influencer-test.iam.gserviceaccount.com",
         "cloud_scheduler_audience": "https://api.example.run.app",
         "aanya_reference_object_uri": "s3://influenceros/aanya/references/aanya-master.jpg",
+        "music_catalogue_uri": "s3://influenceros/aanya/music/catalog.json",
     }
     values.update(overrides)
     return Settings(_env_file=None, **values)
