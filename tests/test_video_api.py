@@ -81,7 +81,7 @@ def test_video_poll_moves_successful_generation_to_editing(monkeypatch):
     payload = {
         "prompt": "Aanya strolls into a warm little cafe.",
         "reference_image_url": "https://media.example.com/aanya-reference.jpg",
-        "duration_seconds": 7,
+        "duration_seconds": 5,
     }
     submitted = client.post(f"/v1/jobs/{job_id}/video", json=payload, headers=AUTH)
     assert submitted.status_code == 200
