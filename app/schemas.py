@@ -67,3 +67,8 @@ class VoiceoverTask(BaseModel):
 
 class RenderTask(BaseModel):
     job_id: str = Field(min_length=36, max_length=36)
+
+
+class RenderTask(BaseModel):
+    job_id: str = Field(min_length=36, max_length=36)
+    attempt: int = Field(default=1, ge=1, le=20)
