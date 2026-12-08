@@ -1,4 +1,5 @@
 import asyncio
+import json
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -9,15 +10,15 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.db import Base, engine, get_db
 from app.models import ContentJob, JobStatus
-from app.providers import StubScriptProvider
-from app.schemas import JobCreate, VideoGenerateRequest
+from app.providers import ContentProviderError, get_content_provider
+from app.schemas import IdeaRequest, JobCreate, VideoGenerateRequest
 from app.security import require_token
 from app.storage import ObjectStorage, ObjectStorageNotConfigured
 from app.video_providers import ReplicateVideoProvider
 
 Base.metadata.create_all(bind=engine)
-app = FastAPI(title="InfluencerOS API", version="0.5.0")
-script_provider = StubScriptProvider()
+app = FastAPI(title="InfluencerOS API", version="0.6.0")
+content_provider = get_content_provider()
 
 
 def get_video_provider():
@@ -30,13 +31,44 @@ def get_video_provider():
     )
 
 
+def _script_package(raw_script: str) -> dict:
+    try:
+        value = json.loads(raw_script)
+    except (TypeError, json.JSONDecodeError):
+        return {"legacy_script": raw_script}
+    return value if isinstance(value, dict) else {"legacy_script": raw_script}
+
+
+def _script_text(package: dict) -> str:
+    return (
+        f"Hook: {package.get('hook', '')}\n"
+        f"Voiceover: {package.get('voiceover', '')}"
+    ).strip()
+
+
 @app.get("/health")
 def health():
     return {
         "status": "ok",
         "environment": settings.app_env,
         "video_provider": settings.video_provider,
+        "llm_provider": settings.llm_provider,
         "publishing_enabled": settings.publish_enabled and not settings.dry_run,
+    }
+
+
+@app.post("/v1/planning/ideas", dependencies=[Depends(require_token)])
+async def generate_daily_ideas(payload: IdeaRequest):
+    """Generate candidate ideas. Live trend research is a separate future adapter."""
+    try:
+        ideas = await content_provider.generate_ideas(payload.context, payload.count)
+    except ContentProviderError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return {
+        "ideas": ideas,
+        "count": len(ideas),
+        "trend_research_included": False,
+        "note": "Ideas are AI-generated from Aanya's content pillars and supplied context; no live trend feed was queried.",
     }
 
 
@@ -100,16 +132,27 @@ async def generate_script(job_id: str, db: Session = Depends(get_db)):
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
     if job.script:
+        package = _script_package(job.script)
         return {
             "id": job.id,
             "status": job.status.value,
-            "script": job.script,
+            "script": _script_text(package),
+            "script_package": package,
             "duplicate": True,
         }
-    job.script = await script_provider.create_script(job.idea)
+    try:
+        package = await content_provider.create_script(job.idea)
+    except ContentProviderError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    job.script = json.dumps(package, ensure_ascii=False)
     job.status = JobStatus.SCRIPTED
     db.commit()
-    return {"id": job.id, "status": job.status.value, "script": job.script}
+    return {
+        "id": job.id,
+        "status": job.status.value,
+        "script": _script_text(package),
+        "script_package": package,
+    }
 
 
 @app.post("/v1/jobs/{job_id}/video", dependencies=[Depends(require_token)])
@@ -130,7 +173,6 @@ async def generate_video(
     receipts = dict(job.publish_receipts or {})
     previous = receipts.get("video_generation")
     if previous:
-        # Never repeat a billable submit if the API caller retries.
         return {
             "id": job.id,
             "status": job.status.value,
@@ -145,15 +187,12 @@ async def generate_video(
             detail="Video provider is not configured. No paid generation request was submitted.",
         )
 
-    # Preflight private storage before making a billable generation request.
     try:
         ObjectStorage()
     except ObjectStorageNotConfigured as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
     num_frames = payload.duration_seconds * 16 + 1
-    # Save intent before the paid provider call. A timeout is ambiguous; it
-    # must be reconciled before any retry can submit another paid prediction.
     receipts["video_generation"] = {
         "status": "submission_pending",
         "provider": "replicate",
@@ -211,8 +250,6 @@ async def poll_video_generation(job_id: str, db: Session = Depends(get_db)):
             detail="No video generation prediction exists for this job.",
         )
 
-    # A provider may have succeeded while the R2 copy failed. Reuse the stored
-    # output URL on retry rather than polling or submitting another prediction.
     if previous.get("status") == "succeeded" and previous.get("output_url"):
         result = previous
     else:
@@ -256,8 +293,6 @@ async def poll_video_generation(job_id: str, db: Session = Depends(get_db)):
                     f"jobs/{job.id}/scene-01.mp4",
                 )
                 updated["stored_uri"] = stored_uri
-                # Do not retain the time-limited Replicate output URL after a
-                # durable private copy has been verified by the object store.
                 updated["output_url"] = None
                 receipts["video_generation"] = updated
                 job.publish_receipts = receipts
@@ -265,8 +300,6 @@ async def poll_video_generation(job_id: str, db: Session = Depends(get_db)):
                 job.status = JobStatus.EDITING
                 job.error = None
             except Exception as exc:
-                # Keep the temporary URL only to permit a bounded storage retry.
-                # The app does not submit another paid generation for this job.
                 job.status = JobStatus.STORAGE_PENDING
                 job.error = f"Generated clip awaits private storage: {str(exc)[:500]}"
     elif result["status"] in {"failed", "canceled"}:
@@ -293,10 +326,12 @@ def get_job(job_id: str, db: Session = Depends(get_db)):
     job = db.get(ContentJob, job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
+    package = _script_package(job.script) if job.script else None
     return {
         "id": job.id,
         "idea": job.idea,
-        "script": job.script,
+        "script": _script_text(package) if package else None,
+        "script_package": package,
         "status": job.status.value,
         "estimated_cost_inr": job.estimated_cost_inr,
         "final_video_uri": job.final_video_uri,
