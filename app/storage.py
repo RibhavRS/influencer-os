@@ -120,6 +120,29 @@ class ObjectStorage:
             )
         return f"s3://{self.bucket}/{key}"
 
+
+    def get_bytes(self, object_uri: str, max_bytes: int = 20 * 1024 * 1024) -> bytes:
+        """Read a private object from the configured bucket with a strict size cap."""
+        prefix = f"s3://{self.bucket}/"
+        if not object_uri.startswith(prefix):
+            raise ValueError("Object URI does not belong to the configured bucket")
+        key = object_uri[len(prefix):]
+        response = self.client.get_object(Bucket=self.bucket, Key=key)
+        declared_length = response.get("ContentLength")
+        if declared_length is not None and int(declared_length) > max_bytes:
+            response["Body"].close()
+            raise ValueError("Stored object exceeds the configured download limit.")
+        body = response["Body"]
+        try:
+            data = body.read(max_bytes + 1)
+        finally:
+            body.close()
+        if len(data) > max_bytes:
+            raise ValueError("Stored object exceeds the configured download limit.")
+        if not data:
+            raise ValueError("Stored object is empty.")
+        return data
+
     def create_download_url(self, object_uri: str, expires_in: int = 900) -> str:
         prefix = f"s3://{self.bucket}/"
         if not object_uri.startswith(prefix):
