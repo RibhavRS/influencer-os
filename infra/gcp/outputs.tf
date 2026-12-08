@@ -32,3 +32,8 @@ output "daily_scheduler_job_name" {
   description = "Cloud Scheduler job name; null while orchestration is disabled."
   value       = try(google_cloud_scheduler_job.daily[0].name, null)
 }
+
+output "artifact_registry_docker_url" {
+  description = "Docker repository URL used by Cloud Build."
+  value       = "${var.region}-docker.pkg.dev/${var.project_id}/${google_artifact_registry_repository.app.repository_id}"
+}
