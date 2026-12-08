@@ -10,7 +10,7 @@ def test_vertex_provider_uses_cloud_service_identity_and_structured_schema():
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.host == "aiplatform.googleapis.com"
         assert request.url.path.endswith(
-            "/projects/demo-project/locations/global/publishers/google/models/gemini-3.8-flash:generateContent"
+            "/projects/demo-project/locations/global/publishers/google/models/gemini-3.1-flash-lite:generateContent"
         )
         assert request.headers["Authorization"] == "Bearer test-service-token"
         body = json.loads(request.content)
@@ -46,7 +46,7 @@ def test_vertex_provider_uses_cloud_service_identity_and_structured_schema():
             provider = VertexContentProvider(
                 project="demo-project",
                 location="global",
-                model="gemini-3.8-flash",
+                model="gemini-3.1-flash-lite",
                 client=client,
                 token_provider=lambda: "test-service-token",
             )
