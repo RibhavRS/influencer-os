@@ -1,7 +1,11 @@
-"""Copy temporary Replicate outputs into private S3-compatible object storage."""
+"""Private S3-compatible object storage for generated media.
+
+Replicate output URLs are temporary. Copy each successful clip into private
+object storage before rendering or publishing.
+"""
 from __future__ import annotations
 
-from io import BytesIO
+from tempfile import SpooledTemporaryFile
 from urllib.parse import urlparse
 
 import boto3
@@ -16,15 +20,14 @@ class ObjectStorageNotConfigured(RuntimeError):
 
 
 class ObjectStorage:
-    ALLOWED_OUTPUT_HOSTS = ("replicate.delivery", "stream.replicate.com")
-    MAX_VIDEO_BYTES = 100 * 1024 * 1024
+    MAX_VIDEO_BYTES = 300 * 1024 * 1024
 
     def __init__(self):
         required = (
-            settings.object_storage_endpoint,
             settings.object_storage_bucket,
             settings.object_storage_access_key,
             settings.object_storage_secret_key,
+            settings.object_storage_endpoint,
         )
         if not all(required):
             raise ObjectStorageNotConfigured(
@@ -41,44 +44,41 @@ class ObjectStorage:
             config=BotoConfig(signature_version="s3v4"),
         )
 
-    @classmethod
-    def validate_provider_output_url(cls, source_url: str) -> None:
-        parsed = urlparse(source_url)
-        host = (parsed.hostname or "").lower()
-        allowed = any(
-            host == domain or host.endswith("." + domain)
-            for domain in cls.ALLOWED_OUTPUT_HOSTS
-        )
-        if parsed.scheme != "https" or not allowed:
-            raise ValueError("Provider output URL must be HTTPS on an approved Replicate media host.")
-
     def copy_remote_video(self, source_url: str, object_key: str) -> str:
-        self.validate_provider_output_url(source_url)
-        with httpx.stream("GET", source_url, follow_redirects=True, timeout=180) as response:
-            response.raise_for_status()
-            self.validate_provider_output_url(str(response.url))
-            content_type = response.headers.get("content-type", "video/mp4").split(";")[0]
-            if content_type not in ("video/mp4", "application/octet-stream", "video/quicktime"):
-                raise ValueError(f"Unexpected generated media content type: {content_type}")
-            content_length = response.headers.get("content-length")
-            if content_length and int(content_length) > self.MAX_VIDEO_BYTES:
-                raise ValueError("Generated video exceeds the 100 MB storage handoff limit.")
-            chunks = []
-            total_bytes = 0
-            for chunk in response.iter_bytes():
-                total_bytes += len(chunk)
-                if total_bytes > self.MAX_VIDEO_BYTES:
-                    raise ValueError("Generated video exceeds the 100 MB storage handoff limit.")
-                chunks.append(chunk)
+        parsed = urlparse(source_url)
+        if parsed.scheme != "https" or not (
+            parsed.hostname == "replicate.delivery"
+            or (parsed.hostname or "").endswith(".replicate.delivery")
+        ):
+            raise ValueError("Provider video URL must be an HTTPS Replicate delivery URL.")
 
         key = f"{self.prefix}/{object_key}".strip("/") if self.prefix else object_key.lstrip("/")
-        self.client.put_object(
-            Bucket=self.bucket,
-            Key=key,
-            Body=BytesIO(b"".join(chunks)),
-            ContentType="video/mp4",
-            Metadata={"source": "replicate"},
-        )
+        with SpooledTemporaryFile(max_size=64 * 1024 * 1024, mode="w+b") as media:
+            total_bytes = 0
+            with httpx.stream("GET", source_url, follow_redirects=True, timeout=180) as response:
+                response.raise_for_status()
+                content_type = response.headers.get("content-type", "video/mp4").split(";")[0]
+                if content_type not in ("video/mp4", "application/octet-stream", "video/quicktime"):
+                    raise ValueError(f"Unexpected generated media content type: {content_type}")
+                declared_length = response.headers.get("content-length")
+                if declared_length and int(declared_length) > self.MAX_VIDEO_BYTES:
+                    raise ValueError("Generated video exceeds the 300 MB storage limit.")
+                for chunk in response.iter_bytes(chunk_size=1024 * 1024):
+                    total_bytes += len(chunk)
+                    if total_bytes > self.MAX_VIDEO_BYTES:
+                        raise ValueError("Generated video exceeds the 300 MB storage limit.")
+                    media.write(chunk)
+            if total_bytes == 0:
+                raise ValueError("Provider returned an empty video.")
+            media.seek(0)
+            self.client.put_object(
+                Bucket=self.bucket,
+                Key=key,
+                Body=media,
+                ContentLength=total_bytes,
+                ContentType="video/mp4",
+                Metadata={"source": "replicate"},
+            )
         return f"s3://{self.bucket}/{key}"
 
     def create_download_url(self, object_uri: str, expires_in: int = 900) -> str:
