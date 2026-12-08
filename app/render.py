@@ -1,4 +1,4 @@
-"""Cloud rendering helper: hard-burns captions and records a verifiable output manifest."""
+"""Cloud rendering helper: hard-burn captions and write a verifiable render receipt."""
 import hashlib
 import json
 import subprocess
@@ -16,9 +16,6 @@ def sha256_file(path: str | Path) -> str:
 
 def _validate_srt(path: Path) -> int:
     content = path.read_text(encoding="utf-8-sig").strip()
-    if not content:
-        raise ValueError("Subtitle file is empty")
-
     cue_count = sum(1 for line in content.splitlines() if "-->" in line)
     visible_text = [
         line.strip()
@@ -26,7 +23,7 @@ def _validate_srt(path: Path) -> int:
         if line.strip() and "-->" not in line and not line.strip().isdigit()
     ]
     if cue_count < 1 or not visible_text:
-        raise ValueError("Subtitle file contains no timed, visible caption entries")
+        raise ValueError("Subtitle file must contain at least one valid SRT cue")
     return cue_count
 
 
@@ -37,7 +34,7 @@ def render_vertical_with_burned_captions(
     subtitles_srt: str,
     output_mp4: str,
     music_volume: float = 0.12,
-) -> dict:
+) -> str:
     inputs = [Path(video_in), Path(voiceover), Path(music), Path(subtitles_srt)]
     for path in inputs:
         if not path.is_file():
@@ -64,16 +61,19 @@ def render_vertical_with_burned_captions(
         f"crop=1080:1920,subtitles='{subtitle_path}':"
         "force_style='FontName=DejaVu Sans,FontSize=18,Outline=2,Shadow=1,Alignment=2,MarginV=130'"
     )
-    command = [
-        "ffmpeg", "-y", "-i", str(inputs[0]), "-i", str(inputs[1]), "-i", str(inputs[2]),
-        "-filter_complex", filter_complex,
-        "-vf", video_filter,
-        "-map", "0:v:0", "-map", "[aout]",
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
-        "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
-        "-shortest", "-movflags", "+faststart", str(output),
-    ]
-    completed = subprocess.run(command, check=True, capture_output=True, text=True)
+    completed = subprocess.run(
+        [
+            "ffmpeg", "-y", "-i", str(inputs[0]), "-i", str(inputs[1]), "-i", str(inputs[2]),
+            "-filter_complex", filter_complex, "-vf", video_filter,
+            "-map", "0:v:0", "-map", "[aout]",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
+            "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
+            "-shortest", "-movflags", "+faststart", str(output),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
     if not output.is_file() or output.stat().st_size == 0:
         raise RuntimeError("FFmpeg exited without producing an MP4")
 
@@ -85,9 +85,9 @@ def render_vertical_with_burned_captions(
         "captions_present": True,
         "subtitle_sha256": sha256_file(inputs[3]),
         "output_sha256": sha256_file(output),
-        "ffmpeg_return_code": completed.returncode,
-        "render_filter": "scale+crop + libass subtitles filter + voice/music mix",
+        "ffmpeg_return_code": getattr(completed, "returncode", 0),
+        "render_filter": "scale+crop + libass subtitle burn-in + voice/music mix",
     }
     manifest_path = output.with_suffix(".render.json")
     manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-    return manifest
+    return str(manifest_path)
