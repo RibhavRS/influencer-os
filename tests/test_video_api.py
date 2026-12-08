@@ -141,3 +141,68 @@ def test_video_submit_requires_storage_before_paid_call(monkeypatch):
     response = submit_video(job_id)
     assert response.status_code == 503
     assert len(provider.submissions) == 0
+
+
+def test_submit_enqueues_first_cloud_poll_task(monkeypatch):
+    provider = FakeVideoProvider()
+    storage = FakeObjectStorage()
+    enqueued = []
+    monkeypatch.setattr(settings, "cloud_tasks_enabled", True)
+    monkeypatch.setattr(main_module, "get_video_provider", lambda: provider)
+    monkeypatch.setattr(main_module, "ObjectStorage", lambda: storage)
+    monkeypatch.setattr(
+        main_module,
+        "enqueue_video_poll",
+        lambda job_id, attempt, delay_seconds: enqueued.append((job_id, attempt, delay_seconds))
+        or {"task_name": f"poll-{job_id}-{attempt}", "attempt": attempt, "duplicate": False},
+    )
+    job_id = create_scripted_job()
+
+    response = submit_video(job_id)
+
+    assert response.status_code == 200
+    assert enqueued == [(job_id, 1, 20)]
+    assert response.json()["video_generation"]["poll_attempt"] == 1
+
+
+def test_cloud_task_callback_schedules_next_poll_when_prediction_is_processing(monkeypatch):
+    from app.security import require_cloud_task_identity
+
+    class ProcessingProvider(FakeVideoProvider):
+        async def poll(self, poll_url):
+            return {
+                "provider": "replicate",
+                "prediction_id": "prediction-test-123",
+                "status": "processing",
+                "output_url": None,
+            }
+
+    provider = ProcessingProvider()
+    storage = FakeObjectStorage()
+    enqueued = []
+    monkeypatch.setattr(settings, "cloud_tasks_enabled", True)
+    monkeypatch.setattr(main_module, "get_video_provider", lambda: provider)
+    monkeypatch.setattr(main_module, "ObjectStorage", lambda: storage)
+    monkeypatch.setattr(
+        main_module,
+        "enqueue_video_poll",
+        lambda job_id, attempt, delay_seconds: enqueued.append((job_id, attempt, delay_seconds))
+        or {"task_name": f"poll-{job_id}-{attempt}", "attempt": attempt, "duplicate": False},
+    )
+
+    app.dependency_overrides[require_cloud_task_identity] = lambda: {
+        "email": "tasks@test-project.iam.gserviceaccount.com"
+    }
+    job_id = create_scripted_job()
+    assert submit_video(job_id).status_code == 200
+
+    response = client.post(
+        "/internal/tasks/video-poll",
+        json={"job_id": job_id, "attempt": 1},
+    )
+    app.dependency_overrides.pop(require_cloud_task_identity, None)
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "GENERATING"
+    assert response.json()["next"] == "cloud_task_scheduled"
+    assert enqueued == [(job_id, 1, 20), (job_id, 2, 20)]
