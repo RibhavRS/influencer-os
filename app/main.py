@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 from uuid import uuid4
+import asyncio
 
 from fastapi import Depends, FastAPI, HTTPException
 from sqlalchemy import func, select
@@ -12,6 +13,7 @@ from app.providers import StubScriptProvider
 from app.schemas import JobCreate, VideoGenerateRequest
 from app.security import require_token
 from app.video_providers import ReplicateVideoProvider
+from app.storage import ObjectStorage
 
 Base.metadata.create_all(bind=engine)
 app = FastAPI(title="InfluencerOS API", version="0.4.0")
