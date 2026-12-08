@@ -53,7 +53,7 @@ async def create_job(payload: JobCreate, db: Session = Depends(get_db)):
     monthly_spend = db.scalar(
         select(func.coalesce(func.sum(ContentJob.estimated_cost_inr), 0)).where(
             ContentJob.created_at >= month_start,
-            ContentJob.status.notin_([JobStatus.FAILED, JobStatus.BLOCKED_BUDGET]),
+            ContentJob.status != JobStatus.BLOCKED_BUDGET,
         )
     ) or 0
     estimated = (
