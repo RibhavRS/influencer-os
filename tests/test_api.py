@@ -31,3 +31,39 @@ def test_script_generation():
     response = client.post(f"/v1/jobs/{created['id']}/script", headers=AUTH)
     assert response.status_code == 200
     assert "Hook:" in response.json()["script"]
+
+from datetime import date, timedelta
+
+import pytest
+
+from app.licensing import MusicLicenseRecord, validate_cross_platform_music
+
+
+def test_music_license_requires_both_platforms_and_evidence():
+    record = MusicLicenseRecord(
+        track_id="track-test",
+        title="Test instrumental",
+        source_url="https://example.com/track",
+        licence_url="https://example.com/licence",
+        permitted_platforms={"instagram", "youtube"},
+        commercial_use_allowed=True,
+        attribution_required=False,
+        evidence_uri="s3://influenceros/licences/test.pdf",
+        valid_until=date.today() + timedelta(days=30),
+    )
+    validate_cross_platform_music(record)
+
+
+def test_music_license_rejects_missing_platform():
+    record = MusicLicenseRecord(
+        track_id="track-test",
+        title="Test instrumental",
+        source_url="https://example.com/track",
+        licence_url="https://example.com/licence",
+        permitted_platforms={"youtube"},
+        commercial_use_allowed=True,
+        attribution_required=False,
+        evidence_uri="s3://influenceros/licences/test.pdf",
+    )
+    with pytest.raises(ValueError):
+        validate_cross_platform_music(record)
