@@ -14,9 +14,11 @@ def test_replicate_submit_and_poll():
         seen.append(request)
         if request.method == "POST":
             body = json.loads(request.content)
-            assert body["input"]["resolution"] == "480p"
-            assert body["input"]["duration"] == 5
-            assert body["input"]["image"].startswith("https://")
+            video_input = body["input"]
+            assert video_input["resolution"] == "480p"
+            assert video_input["aspect_ratio"] == "9:16"
+            assert video_input["num_frames"] == 81
+            assert video_input["image"].startswith("https://")
             return httpx.Response(201, json={
                 "id": "pred-123",
                 "status": "starting",
@@ -37,13 +39,13 @@ def test_replicate_submit_and_poll():
             submitted = await provider.submit(
                 "Aanya smiles in a quiet cafe, gentle handheld camera movement",
                 "https://cdn.example.com/aanya-reference.jpg",
-                duration_seconds=5,
+                num_frames=81,
             )
             result = await provider.poll(submitted["poll_url"])
             return submitted, result
 
     submitted, result = asyncio.run(run())
-    assert submitted["model"] == "alibaba/wan-3"
+    assert submitted["model"] == "wan-video/wan-2.2-i2v-fast"
     assert submitted["prediction_id"] == "pred-123"
     assert submitted["status"] == "starting"
     assert result["status"] == "succeeded"
@@ -54,7 +56,7 @@ def test_replicate_submit_and_poll():
 def test_replicate_rejects_non_https_reference():
     provider = ReplicateVideoProvider("r8_test_token_123456")
     with pytest.raises(ValueError):
-        asyncio.run(provider.submit("Aanya in a cafe", "http://example.com/ref.jpg"))
+        asyncio.run(provider.submit("Aanya in a cafe", "http://example.com/ref.jpg", 81))
 
 
 def test_replicate_rejects_untrusted_poll_url():
@@ -63,7 +65,7 @@ def test_replicate_rejects_untrusted_poll_url():
         asyncio.run(provider.poll("https://attacker.example/prediction"))
 
 
-def test_replicate_rejects_duration_out_of_range():
+def test_replicate_rejects_frame_count_out_of_range():
     provider = ReplicateVideoProvider("r8_test_token_123456")
     with pytest.raises(ValueError):
-        asyncio.run(provider.submit("Aanya", "https://cdn.example.com/ref.jpg", 31))
+        asyncio.run(provider.submit("Aanya in a cafe", "https://cdn.example.com/ref.jpg", 122))
