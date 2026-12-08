@@ -17,6 +17,7 @@ class MusicLicenseRecord:
     attribution_text: str | None = None
     valid_until: date | None = None
     evidence_uri: str | None = None
+    object_uri: str | None = None
 
 
 def validate_cross_platform_music(record: MusicLicenseRecord, today: date | None = None) -> None:
