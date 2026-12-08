@@ -13,10 +13,16 @@ class Settings(BaseSettings):
 
     publish_enabled: bool = False
     dry_run: bool = True
+
     video_provider: str = "stub"
     replicate_api_token: str = ""
     replicate_model: str = "wan-video/wan-2.2-i2v-fast"
     replicate_resolution: str = "480p"
+
+    llm_provider: str = "stub"
+    llm_api_key: str = ""
+    llm_model: str = "gemini-2.5-flash-lite"
+    llm_max_output_tokens: int = 1800
 
     object_storage_endpoint: str = ""
     object_storage_bucket: str = ""
@@ -25,8 +31,6 @@ class Settings(BaseSettings):
     object_storage_prefix: str = "aanya"
     object_storage_region: str = "auto"
 
-    llm_provider: str = "stub"
-    llm_api_key: str = ""
     tts_provider: str = "stub"
     tts_api_key: str = ""
 
@@ -62,6 +66,8 @@ class Settings(BaseSettings):
                     self.object_storage_secret_key,
                 )):
                     raise ValueError("Private R2/S3 storage is required when VIDEO_PROVIDER=replicate.")
+            if self.llm_provider == "gemini" and not self.llm_api_key:
+                raise ValueError("LLM_API_KEY is required when LLM_PROVIDER=gemini.")
         return self
 
 
