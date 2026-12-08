@@ -50,6 +50,7 @@ SCRIPT_SCHEMA = {
     "properties": {
         "hook": {"type": "string"},
         "voiceover": {"type": "string"},
+        "voiceover_segments": {"type": "array", "items": {"type": "string"}},
         "scenes": {
             "type": "array",
             "items": {
@@ -91,6 +92,7 @@ SCRIPT_SCHEMA = {
     "required": [
         "hook",
         "voiceover",
+        "voiceover_segments",
         "scenes",
         "caption_segments",
         "instagram_caption",
@@ -169,6 +171,18 @@ def validate_script(payload: dict[str, Any]) -> dict[str, Any]:
         for key in required_text
     }
 
+    voiceover_segments = payload.get("voiceover_segments")
+    if not isinstance(voiceover_segments, list) or not 2 <= len(voiceover_segments) <= 8:
+        raise ContentProviderError("Voiceover must be divided into 2 to 8 exact spoken phrases.")
+    cleaned_voiceover_segments = [
+        _non_empty_string(phrase, "voiceover segment", 120)
+        for phrase in voiceover_segments
+    ]
+    normalized_full = " ".join(result["voiceover"].split())
+    normalized_segments = " ".join(" ".join(cleaned_voiceover_segments).split())
+    if normalized_full != normalized_segments:
+        raise ContentProviderError("Voiceover segments must reproduce the complete narration verbatim and in order.")
+
     scenes = payload.get("scenes")
     if not isinstance(scenes, list) or len(scenes) != 3:
         raise ContentProviderError("Script must contain exactly three planned scenes.")
@@ -218,6 +232,7 @@ def validate_script(payload: dict[str, Any]) -> dict[str, Any]:
     hashtags = payload.get("hashtags")
     if not isinstance(hashtags, list) or len(hashtags) > 12:
         raise ContentProviderError("Hashtags must be a list of at most 12 items.")
+    result["voiceover_segments"] = cleaned_voiceover_segments
     result["scenes"] = cleaned_scenes
     result["caption_segments"] = cleaned_captions
     result["hashtags"] = [
@@ -392,9 +407,12 @@ Voiceover-led, no lip-sync. Sound warm, candid, natural and conversational, not 
 Plan exactly 3 scenes totalling about 15 seconds:
 - exactly one image_to_video scene, exactly 5 seconds, with Aanya's approved portrait as reference;
 - two still_motion scenes that can be produced from approved stills with FFmpeg pan/zoom.
-The generated scene prompt must describe only visual action and camera direction; do not include
-spoken dialogue, written text, subtitles, brand logos or fake UI. Do not invent a real location or
-personal event as a factual claim. Caption segments must be short and timed across the voiceover.
+Divide the complete voiceover into 3–5 natural phrase segments in voiceover_segments. When joined
+with single spaces, voiceover_segments must reproduce voiceover verbatim, with no omitted or
+added words. Each phrase should be short enough to display as one or two subtitle lines.
+Caption segments are a display guide only; their exact timing will be calculated from each phrase's
+real TTS audio duration. The generated scene prompt must describe visual action only; no dialogue,
+written text, subtitles, brand logos or fake UI. Do not claim real events as fact.
 Give separate platform metadata, concise and natural. Music mood is an instruction only; no music
 track is being selected in this step.
 """.strip()
