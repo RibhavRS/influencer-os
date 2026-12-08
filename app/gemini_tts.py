@@ -151,7 +151,7 @@ class GeminiTTSProvider:
                     and wav.getframerate() == 24000
                     and wav.getnframes() > 0
                 )
-        except (KeyError, IndexError, TypeError, ValueError, wave.Error) as exc:
+        except (KeyError, IndexError, TypeError, ValueError, EOFError, wave.Error) as exc:
             raise GeminiTTSError("Gemini TTS returned no valid 24 kHz mono PCM WAV.") from exc
 
         if not valid_audio or len(wav_bytes) > 20 * 1024 * 1024:
