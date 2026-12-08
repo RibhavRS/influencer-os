@@ -84,10 +84,6 @@ class FakeYouTube:
             "contains_synthetic_media": "true",
         }
 
-    def get_processing_status(self, video_id):
-        assert video_id == "aanyaShort001"
-        return {"processing_status": "succeeded", "upload_status": "processed"}
-
 
 def _make_job():
     db = SessionLocal()
