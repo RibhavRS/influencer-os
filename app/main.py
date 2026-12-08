@@ -9,21 +9,19 @@ from app.config import settings
 from app.db import Base, engine, get_db
 from app.models import ContentJob, JobStatus
 from app.providers import StubScriptProvider
+from app.replicate_video import ReplicateWan3Provider
 from app.schemas import JobCreate, VideoGenerateRequest
 from app.security import require_token
-from app.video_providers import ReplicateVideoProvider
 
 Base.metadata.create_all(bind=engine)
-app = FastAPI(title="InfluencerOS API", version="0.2.0")
+app = FastAPI(title="InfluencerOS API", version="0.3.0")
 script_provider = StubScriptProvider()
 
 
 def get_video_provider():
-    if settings.video_provider != "replicate":
+    if settings.video_provider != "replicate" or not settings.replicate_api_token:
         return None
-    if not settings.replicate_api_token:
-        return None
-    return ReplicateVideoProvider(
+    return ReplicateWan3Provider(
         api_token=settings.replicate_api_token,
         model=settings.replicate_model,
         resolution=settings.replicate_resolution,
@@ -109,9 +107,11 @@ async def generate_video(job_id: str, payload: VideoGenerateRequest, db: Session
     if not job.script:
         raise HTTPException(status_code=409, detail="Generate the script before generating video.")
 
-    previous = (job.publish_receipts or {}).get("video_generation")
+    receipts = dict(job.publish_receipts or {})
+    previous = receipts.get("video_generation")
     if previous:
-        # Never submit the same paid generation twice when a request is retried.
+        # A retry must not launch another paid prediction. A stale pending state
+        # requires reconciliation instead of a blind second submission.
         return {"id": job.id, "status": job.status.value,
                 "video_generation": previous, "duplicate": True}
 
@@ -122,21 +122,42 @@ async def generate_video(job_id: str, payload: VideoGenerateRequest, db: Session
             detail="Video provider is not configured. No paid generation request was submitted.",
         )
 
-    try:
-        prediction = await provider.submit(
-            prompt=payload.prompt,
-            reference_image_url=str(payload.reference_image_url),
-            num_frames=payload.num_frames,
-        )
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Video provider submission failed: {exc}") from exc
-
-    receipts = dict(job.publish_receipts or {})
-    receipts["video_generation"] = prediction
+    # Persist the submission intent before making the billable API call.
+    receipts["video_generation"] = {
+        "status": "submission_pending",
+        "model": settings.replicate_model,
+        "duration_seconds": payload.duration_seconds,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "reconciliation_required_on_timeout": True,
+    }
     job.publish_receipts = receipts
     job.status = JobStatus.GENERATING
     db.commit()
-    return {"id": job.id, "status": job.status.value, "video_generation": prediction}
+
+    try:
+        prediction = await provider.submit(
+            prompt=payload.prompt,
+            duration_seconds=payload.duration_seconds,
+            reference_image_url=str(payload.reference_image_url),
+        )
+    except Exception as exc:
+        # Do not silently resubmit. Mark the job for manual/provider-side
+        # reconciliation because the request outcome may be ambiguous.
+        receipts["video_generation"] = {
+            **receipts["video_generation"],
+            "status": "submission_uncertain",
+            "error": str(exc)[:1000],
+        }
+        job.publish_receipts = receipts
+        job.error = "Video submission outcome is uncertain; reconcile before any retry."
+        db.commit()
+        raise HTTPException(status_code=502, detail=job.error) from exc
+
+    receipts["video_generation"] = {**receipts["video_generation"], **prediction}
+    job.publish_receipts = receipts
+    db.commit()
+    return {"id": job.id, "status": job.status.value,
+            "video_generation": receipts["video_generation"]}
 
 
 @app.post("/v1/jobs/{job_id}/video/poll", dependencies=[Depends(require_token)])
@@ -146,7 +167,7 @@ async def poll_video_generation(job_id: str, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Job not found")
     receipts = dict(job.publish_receipts or {})
     previous = receipts.get("video_generation")
-    if not previous or not previous.get("poll_url"):
+    if not previous or not previous.get("prediction_id"):
         raise HTTPException(status_code=409, detail="No video generation prediction exists for this job.")
 
     provider = get_video_provider()
@@ -154,7 +175,7 @@ async def poll_video_generation(job_id: str, db: Session = Depends(get_db)):
         raise HTTPException(status_code=503, detail="Configured video provider is unavailable.")
 
     try:
-        result = await provider.poll(previous["poll_url"])
+        result = await provider.get_prediction(previous["prediction_id"])
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Video provider polling failed: {exc}") from exc
 
@@ -163,12 +184,12 @@ async def poll_video_generation(job_id: str, db: Session = Depends(get_db)):
     job.publish_receipts = receipts
 
     if result["status"] == "succeeded":
-        if not result.get("output_url"):
+        if not result.get("video_url"):
             job.status = JobStatus.FAILED
-            job.error = "Video provider reported success without an output URL."
+            job.error = "Video provider reported success without a usable output URL."
         else:
-            # EDITING is intentionally not PUBLISHED: storage, captions, audio,
-            # music licensing, and QC still need to run before any upload.
+            # EDITING is not PUBLISHED: storage, voice, subtitles, music licensing
+            # and quality checks still must run before any social upload.
             job.status = JobStatus.EDITING
     elif result["status"] in {"failed", "canceled"}:
         job.status = JobStatus.FAILED
@@ -177,8 +198,12 @@ async def poll_video_generation(job_id: str, db: Session = Depends(get_db)):
         job.status = JobStatus.GENERATING
 
     db.commit()
-    return {"id": job.id, "status": job.status.value, "video_generation": updated,
-            "next": "render_and_qc" if job.status == JobStatus.EDITING else "poll_or_review"}
+    return {
+        "id": job.id,
+        "status": job.status.value,
+        "video_generation": updated,
+        "next": "store_render_and_qc" if job.status == JobStatus.EDITING else "poll_or_reconcile",
+    }
 
 
 @app.get("/v1/jobs/{job_id}", dependencies=[Depends(require_token)])
