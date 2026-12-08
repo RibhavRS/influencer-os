@@ -42,6 +42,12 @@ variable "api_invoker_member" {
   default     = ""
 }
 
+variable "scheduler_test_impersonator_member" {
+  description = "Optional principal allowed to impersonate the Scheduler service account for a one-off cloud smoke test, e.g. user:you@example.com. Remove after testing."
+  type        = string
+  default     = ""
+}
+
 variable "enable_live_automation" {
   description = "Enable Replicate/Vertex providers and Cloud Tasks + daily Cloud Scheduler after smoke tests."
   type        = bool
