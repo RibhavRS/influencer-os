@@ -7,12 +7,13 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///./influenceros.db"
     api_bearer_token: str = "dev-only-change-me"
     monthly_budget_inr: float = 1000
-    # Wan 2.2 I2V Fast 480p is priced at USD 0.05/output video.
-    # Reserve INR 1.25 per generated second for a 5-second clip (~INR 6.25).
+
+    # Wan 2.2 I2V Fast 480p costs about $0.05 per output clip.
+    # The API job estimate reserves INR 6.25 for one clip (5s x INR 1.25/s).
     estimated_inr_per_generated_second: float = 1.25
+
     publish_enabled: bool = False
     dry_run: bool = True
-
     video_provider: str = "stub"
     replicate_api_token: str = ""
     replicate_model: str = "wan-video/wan-2.2-i2v-fast"
@@ -52,16 +53,16 @@ class Settings(BaseSettings):
                 if not self.replicate_api_token:
                     raise ValueError("REPLICATE_API_TOKEN is required when VIDEO_PROVIDER=replicate.")
                 if self.replicate_model != "wan-video/wan-2.2-i2v-fast":
-                    raise ValueError("Phase 1 is locked to wan-video/wan-2.2-i2v-fast.")
+                    raise ValueError("Phase 1 uses only wan-video/wan-2.2-i2v-fast.")
                 if self.replicate_resolution != "480p":
-                    raise ValueError("Phase 1 locks generation to 480p to protect the monthly budget.")
+                    raise ValueError("Phase 1 production is locked to 480p to protect the monthly budget.")
                 if not all((
                     self.object_storage_endpoint,
                     self.object_storage_bucket,
                     self.object_storage_access_key,
                     self.object_storage_secret_key,
                 )):
-                    raise ValueError("Private S3-compatible object storage is required for video generation.")
+                    raise ValueError("Private R2/S3 storage credentials are required for video generation.")
         return self
 
 
