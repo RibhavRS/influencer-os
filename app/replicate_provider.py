@@ -1,4 +1,4 @@
-"""Asynchronous Replicate image-to-video adapter for Aanya's short scenes."""
+"""Asynchronous image-to-video adapter retained for legacy provider comparisons."""
 from __future__ import annotations
 
 from typing import Any
@@ -37,12 +37,13 @@ class ReplicateWanI2V:
             "Cancel-After": "5m",
         }
 
+    @staticmethod
     def build_input(
-        self,
         image_url: str,
         prompt: str,
         duration_seconds: int = 5,
         seed: int | None = None,
+        resolution: str = "480p",
     ) -> dict[str, Any]:
         if not image_url.startswith("https://"):
             raise ValueError("Reference image must be an HTTPS URL")
@@ -58,7 +59,7 @@ class ReplicateWanI2V:
             "prompt": prompt,
             "go_fast": True,
             "num_frames": num_frames,
-            "resolution": self.resolution,
+            "resolution": resolution,
             "aspect_ratio": "9:16",
             "frames_per_second": 16,
             "interpolate_output": False,
@@ -76,7 +77,11 @@ class ReplicateWanI2V:
         seed: int | None = None,
     ) -> dict[str, Any]:
         url = f"{self.BASE_URL}/models/{self.model}/predictions"
-        body = {"input": self.build_input(image_url, prompt, duration_seconds, seed)}
+        body = {
+            "input": self.build_input(
+                image_url, prompt, duration_seconds, seed, self.resolution
+            )
+        }
         async with httpx.AsyncClient(timeout=45) as client:
             response = await client.post(url, headers=self._headers(), json=body)
         if response.is_error:
