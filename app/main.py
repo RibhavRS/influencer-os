@@ -981,24 +981,9 @@ async def run_cloud_render(payload: RenderTask, db: Session = Depends(get_db)):
         valid_until=record.valid_until.isoformat() if record.valid_until else None,
         evidence_uri=record.evidence_uri,
     )
-    result = await render_content_job(job.id, request, db)
-    if result.get("status") == JobStatus.QC_PASSED.value:
-        if settings.publish_enabled and not settings.dry_run:
-            try:
-                task = CloudTaskDispatcher().enqueue_publish(
-                    job.id,
-                    attempt=1,
-                    delay_seconds=15,
-                )
-            except Exception as exc:
-                job.error = f"Video passed QC but publish task could not be enqueued: {str(exc)[:500]}"
-                db.commit()
-                raise HTTPException(status_code=503, detail=job.error) from exc
-            result["publish_task"] = task
-            result["next"] = "publish_task_scheduled"
-        else:
-            result["next"] = "publish_disabled_or_dry_run"
-    return result
+    # render_content_job persists QC_PASSED and enqueues the publish task exactly
+    # once when PUBLISH_ENABLED=true and DRY_RUN=false.
+    return await render_content_job(job.id, request, db)
 
 
 @app.post(
