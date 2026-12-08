@@ -18,7 +18,9 @@ def test_replicate_submit_and_poll():
             assert body["input"]["resolution"] == "480p"
             assert body["input"]["num_frames"] == 81
             assert body["input"]["frames_per_second"] == 16
-            assert body["input"]["aspect_ratio"] == "9:16"
+            assert body["input"]["go_fast"] is True
+            assert body["input"]["interpolate_output"] is False
+            assert body["input"]["sample_shift"] == 12
             assert body["input"]["image"].startswith("https://")
             return httpx.Response(201, json={
                 "id": "pred-123",
