@@ -5,14 +5,9 @@ import httpx
 
 
 class ReplicateVideoProvider:
-    """Async Replicate Wan 2.2 I2V Fast adapter for short Aanya scenes.
+    """Async Replicate adapter for the budget-capped Alibaba Wan 3.0 model."""
 
-    The source image should be a private-storage URL signed for short-lived
-    provider access. The generated clip must be copied into durable private
-    storage before editing because provider output URLs are temporary.
-    """
-
-    MODEL = "wan-video/wan-2.2-i2v-fast"
+    MODEL = "alibaba/wan-3"
 
     def __init__(
         self,
@@ -27,9 +22,9 @@ class ReplicateVideoProvider:
         if not re.fullmatch(r"[a-z0-9.-]+/[a-z0-9.-]+", model):
             raise ValueError("Replicate model must use owner/name format.")
         if model != self.MODEL:
-            raise ValueError("Only Wan 2.2 I2V Fast is enabled for Phase 1.")
-        if resolution not in {"480p", "720p"}:
-            raise ValueError("Resolution must be 480p or 720p.")
+            raise ValueError("Phase 1 supports only alibaba/wan-3.")
+        if resolution != "480p":
+            raise ValueError("Phase 1 is locked to 480p to protect the monthly budget.")
         self.api_token = api_token.strip()
         self.model = model
         self.resolution = resolution
@@ -40,6 +35,8 @@ class ReplicateVideoProvider:
         return {
             "Authorization": f"Bearer {self.api_token}",
             "Content-Type": "application/json",
+            "Prefer": "wait=5",
+            "Cancel-After": "5m",
         }
 
     async def submit(
@@ -47,32 +44,24 @@ class ReplicateVideoProvider:
         prompt: str,
         reference_image_url: str,
         num_frames: int = 81,
-        last_image_url: str | None = None,
         seed: int | None = None,
     ) -> dict[str, Any]:
         if not prompt.strip():
             raise ValueError("Prompt cannot be blank.")
         if not reference_image_url.startswith("https://"):
             raise ValueError("Reference image must be a provider-accessible HTTPS URL.")
-        if not 81 <= num_frames <= 121:
-            raise ValueError("Wan 2.2 I2V Fast accepts 81–121 frames.")
-        if last_image_url and not last_image_url.startswith("https://"):
-            raise ValueError("Last frame image must use HTTPS.")
+        if num_frames != 81:
+            raise ValueError("Phase 1 generation is fixed at 5 seconds (81 legacy frame units).")
 
         model_owner, model_name = self.model.split("/", maxsplit=1)
         model_input: dict[str, Any] = {
-            "image": reference_image_url,
             "prompt": prompt.strip(),
-            "go_fast": True,
-            "num_frames": num_frames,
+            "image": reference_image_url,
             "resolution": self.resolution,
-            "aspect_ratio": "9:16",
-            "frames_per_second": 16,
-            "interpolate_output": False,
-            "sample_shift": 12,
+            "duration": 5,
+            "enable_prompt_expansion": True,
+            "negative_prompt": "identity drift, face changes, extra fingers, text, subtitles, watermark",
         }
-        if last_image_url:
-            model_input["last_image"] = last_image_url
         if seed is not None:
             model_input["seed"] = seed
 
@@ -103,8 +92,7 @@ class ReplicateVideoProvider:
             "poll_url": poll_url,
             "created_at": prediction.get("created_at"),
             "estimated_resolution": self.resolution,
-            "num_frames": num_frames,
-            "frames_per_second": 16,
+            "duration_seconds": 5,
         }
 
     async def poll(self, poll_url: str) -> dict[str, Any]:
@@ -132,8 +120,7 @@ class ReplicateVideoProvider:
             output_url = next((item for item in output if isinstance(item, str)), None)
         if isinstance(output, dict):
             output_url = next(
-                (output[key] for key in ("url", "video", "mp4")
-                 if isinstance(output.get(key), str)),
+                (output[key] for key in ("url", "video", "mp4") if isinstance(output.get(key), str)),
                 None,
             )
         return {
