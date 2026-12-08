@@ -87,10 +87,6 @@ class CloudTaskDispatcher:
         """Create one deterministic Cloud Task for the billable TTS stage."""
         return self._enqueue_stage(job_id, "voiceover", delay_seconds)
 
-    def enqueue_render(self, job_id: str, delay_seconds: int = 1) -> dict[str, Any]:
-        """Create one deterministic Cloud Task for the CPU render/QC stage."""
-        return self._enqueue_stage(job_id, "render", delay_seconds)
-
     def _enqueue_stage(
         self,
         job_id: str,
