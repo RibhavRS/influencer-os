@@ -25,11 +25,11 @@ The private repository contains the Phase 1 backend, provider adapters, cloud-ta
 - FFprobe QC checks output dimensions, duration, audio stream and caption-burn render receipt. Final MP4 and render manifest are stored in private R2. Jobs reach `QC_PASSED` only after those checks.
 - Instagram Reels and YouTube Shorts publisher adapters with synthetic/AI disclosure fields.
 - QC-gated Cloud Tasks publishing workflow, separate per-platform receipts, YouTube processing polling, Instagram container readiness/permalink lookup, idempotency, and manual reconciliation for ambiguous irreversible uploads.
-- Docker image, production configuration guards, cloud deployment documentation and GitHub Actions CI.
+- Docker image, production configuration guards, staged GCP Terraform/Cloud Build deployment blueprint, and GitHub Actions CI (Python tests + Terraform format/validate).
 
 ### Latest CI
 
-**81 tests passed** on the current main branch in GitHub Actions run [#304](https://github.com/RibhavRS/influencer-os/actions/runs/48132934781). These tests use mocked providers and platform APIs. They do not make billable video/TTS calls or publish real posts.
+**81 tests passed** on the current main branch in GitHub Actions run [#309](https://github.com/RibhavRS/influencer-os/actions/runs/48133200615). These tests use mocked providers and platform APIs. They do not make billable video/TTS calls or publish real posts.
 
 ### Not yet deployed or verified
 
