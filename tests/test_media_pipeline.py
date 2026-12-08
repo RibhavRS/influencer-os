@@ -55,7 +55,7 @@ def test_render_content_job_builds_base_burns_captions_and_uploads_manifest(tmp_
         manifest.write_text(json.dumps({
             "subtitle_filter_applied": True,
             "subtitle_cue_count": 1,
-            "output_sha256": media_pipeline.render_vertical_with_burned_captions.__globals__["sha256_file"](output),
+            "output_sha256": "test-output-hash",
         }), encoding="utf-8")
         return str(manifest)
 
