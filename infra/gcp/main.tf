@@ -113,7 +113,7 @@ resource "google_service_account_iam_member" "tasks_agent_can_sign" {
 }
 
 resource "google_service_account_iam_member" "scheduler_agent_can_sign" {
-  count              = var.enable_live_automation ? 1 : 0
+  count              = var.enable_daily_scheduler ? 1 : 0
   service_account_id = google_service_account.scheduler.name
   role               = "roles/iam.serviceAccountTokenCreator"
   member             = "serviceAccount:service-${data.google_project.current.number}@gcp-sa-cloudscheduler.iam.gserviceaccount.com"
@@ -390,5 +390,5 @@ resource "google_cloud_scheduler_job" "daily" {
     }
   }
 
-  depends_on = [google_cloud_run_v2_service_iam_member.scheduler_invoker]
+  depends_on = [google_cloud_run_v2_service_iam_member.scheduler_invoker, google_service_account_iam_member.scheduler_agent_can_sign]
 }
