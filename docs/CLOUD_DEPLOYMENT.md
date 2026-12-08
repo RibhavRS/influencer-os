@@ -1,25 +1,37 @@
 # Cloud deployment plan
 
-Cloud-only is a project requirement. No component may depend on the owner's PC being online.
+InfluencerOS is cloud-only. No production task may depend on the owner's PC being online.
 
-## Target services
-- API: containerized FastAPI service on a low-cost cloud web/container platform.
-- Database: managed PostgreSQL with backups.
-- Orchestration: cloud-hosted n8n. Use self-hosted cloud containers only if operating cost fits the cap.
-- Media storage: private object storage with expiring signed URLs and lifecycle cleanup.
-- Rendering: ephemeral CPU worker containers; no always-on GPU VM.
-- Video generation: asynchronous API provider, only after pricing and identity-reference tests.
+## Low-cost target architecture
 
-## Deployment sequence
-1. Provision managed PostgreSQL and store DATABASE_URL in the host secret manager.
-2. Deploy the API container with a high-entropy API_BEARER_TOKEN.
-3. Keep PUBLISH_ENABLED=false and DRY_RUN=true.
-4. Deploy cloud n8n and configure INFLUENCEROS_API_URL and INFLUENCEROS_API_TOKEN in its credential store.
-5. Import n8n/influenceros_daily_workflow.json and keep it inactive until real provider adapters are ready.
-6. Configure provider credentials in secret storage, never in Git.
-7. Test a low-cost generation, render, storage handoff and media QC cycle.
-8. Test platform publishing in private/unlisted mode where supported.
-9. Enable production publishing only after every item in docs/PRODUCTION_GATES.md passes.
+- API: FastAPI container on Google Cloud Run.
+- Daily scheduling: Google Cloud Scheduler calls an authenticated API endpoint. Do not rely on an in-process cron while Cloud Run scales to zero.
+- Async processing: Cloud Tasks dispatches later stages, polling and callbacks with bounded retries.
+- Database: managed Neon Postgres.
+- Media storage: private Cloudflare R2 bucket with signed URLs and lifecycle cleanup.
+- Rendering: ephemeral Cloud Run worker/job running FFmpeg. No always-on GPU VM.
+- Video generation: asynchronous Replicate API adapter. Initial model candidate: alibaba/wan-3 at 480p, using Aanya's approved vertical reference image as the first frame.
+- Publishing: Meta Graph API and YouTube Data API adapters, with publication receipts and idempotency stored in Postgres.
+- n8n: optional, not required for the first deployment. Avoid n8n Cloud because its Starter plan is above the current monthly target.
 
-## Budget policy
-The application estimate gate is not a billing guarantee. Set hard monthly spend limits at each provider. INR 1,000/month is a ceiling; stop generation rather than exceed it.
+## Provisioning sequence
+
+1. Create/select a Google Cloud project and attach billing. Set a budget alert before deploying.
+2. Provision Neon Postgres. Store its connection string in Google Secret Manager.
+3. Create a private Cloudflare R2 bucket. Store access keys in Google Secret Manager.
+4. Deploy the FastAPI Docker image to Cloud Run with a strong API_BEARER_TOKEN and DATABASE_URL.
+5. Deploy rendering as a separate Cloud Run job or worker service. Keep concurrency and memory bounded.
+6. Create one Cloud Scheduler job using the Asia/Kolkata timezone to call the daily planning endpoint.
+7. Configure Cloud Tasks for delayed provider polling and publishing transitions.
+8. Add Replicate, LLM and TTS credentials only after provider pricing and spend limits are verified.
+9. Keep PUBLISH_ENABLED=false and DRY_RUN=true.
+10. Run cloud integration tests using generated test assets and private/unlisted platform destinations where supported.
+11. Enable production publishing only after every item in docs/PRODUCTION_GATES.md passes.
+
+## Credentials
+
+Never commit credentials, API tokens, service-account JSON or production .env files. Use the cloud secret manager. Rotate any credential accidentally exposed.
+
+## Important billing notes
+
+Cloud Run and Cloud Scheduler publish free usage allowances, but these are subject to region, account and consumption limits. Neon and Cloudflare R2 free allowances are also finite. Configure hard provider-side limits and billing alerts. INR 1,000/month is a ceiling, not a promise that the whole production stack will be free.
