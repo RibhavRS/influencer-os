@@ -14,7 +14,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt
-      - run: pytest -q
+      - run: python -m pytest -q
         env:
           PYTHONPATH: ${{ github.workspace }}
           API_BEARER_TOKEN: ci-test-token
