@@ -1,12 +1,14 @@
 name: InfluencerOS CI
+
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
+
 jobs:
-  test:
+  python-tests:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -19,3 +21,17 @@ jobs:
           PYTHONPATH: ${{ github.workspace }}
           API_BEARER_TOKEN: ci-test-token
           DATABASE_URL: sqlite:///./ci.db
+
+  terraform-validation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+      - name: Format Terraform
+        run: terraform fmt -recursive infra/gcp
+      - name: Initialize providers (no backend, no cloud credentials)
+        run: terraform -chdir=infra/gcp init -backend=false
+      - name: Validate GCP infrastructure
+        run: terraform -chdir=infra/gcp validate
