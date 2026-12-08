@@ -51,6 +51,11 @@ class Settings(BaseSettings):
     cloud_tasks_audience: str = ""
     cloud_tasks_max_video_poll_attempts: int = 20
 
+    cloud_scheduler_enabled: bool = False
+    cloud_scheduler_service_account_email: str = ""
+    cloud_scheduler_audience: str = ""
+    aanya_reference_object_uri: str = ""
+
     meta_graph_api_version: str = "v27.0"
     meta_ig_user_id: str = ""
     meta_access_token: str = ""
