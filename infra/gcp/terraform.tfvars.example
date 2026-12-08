@@ -9,6 +9,7 @@ deploy_service           = false
 enable_live_automation   = false
 enable_daily_scheduler   = false
 enable_public_publishing = false
+scheduler_test_impersonator_member = ""
 service_base_url         = ""
 # Optional Cloud Run invoker for a manual health/smoke-test identity.
 api_invoker_member       = ""
