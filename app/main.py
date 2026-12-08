@@ -17,6 +17,7 @@ from app.models import ContentJob, JobStatus
 from app.providers import ContentProviderError, get_content_provider
 from app.licensing import MusicLicenseRecord, validate_cross_platform_music
 from app.music_catalog import MusicCatalogueError, select_licensed_track
+from app.music import generate_original_ambient_bed
 from app.render import render_vertical_short_from_one_generated_scene
 from app.qc import quality_check
 from app.vertex_content_provider import VertexContentProvider
@@ -99,6 +100,96 @@ def _script_text(package: dict) -> str:
         f"Hook: {package.get('hook', '')}\n"
         f"Voiceover: {package.get('voiceover', '')}"
     ).strip()
+
+
+
+ORIGINAL_MUSIC_SOURCE_URL = "https://github.com/RibhavRS/influencer-os/blob/main/app/music.py"
+ORIGINAL_MUSIC_LICENCE_URL = "https://github.com/RibhavRS/influencer-os/blob/main/docs/MUSIC_PROVENANCE.md"
+ORIGINAL_MUSIC_USAGE_GRANT = (
+    "Original audio synthesized by InfluencerOS from oscillator functions; no third-party "
+    "recordings, samples, soundfonts or referenced songs are used. The project owner grants "
+    "the Aanya channel operator a worldwide, royalty-free, non-exclusive licence to synchronize, "
+    "reproduce, publish, distribute, edit and monetize this generated track in content on "
+    "Instagram, YouTube and other social/video platforms, without attribution. Keep this "
+    "provenance record as evidence. This grant does not guarantee that automated rights systems "
+    "will never produce a false-positive match."
+)
+
+
+async def ensure_original_music_track(job: ContentJob, db: Session, storage: ObjectStorage) -> MusicLicenseRecord:
+    """Generate one original no-sample ambient bed per job and persist its provenance."""
+    receipts = dict(job.publish_receipts or {})
+    previous = receipts.get("music") or {}
+    if previous.get("status") == "stored":
+        record = MusicLicenseRecord(
+            track_id=previous["track_id"],
+            title=previous["title"],
+            source_url=previous["source_url"],
+            licence_url=previous["licence_url"],
+            permitted_platforms=set(previous["permitted_platforms"]),
+            commercial_use_allowed=previous["commercial_use_allowed"],
+            attribution_required=previous["attribution_required"],
+            attribution_text=previous.get("attribution_text"),
+            evidence_uri=previous["evidence_uri"],
+            object_uri=previous["object_uri"],
+        )
+        validate_cross_platform_music(record)
+        return record
+
+    wav_bytes, provenance = generate_original_ambient_bed(15)
+    provenance["usage_grant"] = ORIGINAL_MUSIC_USAGE_GRANT
+    provenance["source_url"] = ORIGINAL_MUSIC_SOURCE_URL
+    provenance["licence_url"] = ORIGINAL_MUSIC_LICENCE_URL
+    music_uri = await asyncio.to_thread(
+        storage.put_bytes,
+        f"jobs/{job.id}/original-ambient.wav",
+        wav_bytes,
+        "audio/wav",
+    )
+    provenance_uri = await asyncio.to_thread(
+        storage.put_bytes,
+        f"jobs/{job.id}/music-provenance.json",
+        json.dumps(provenance, ensure_ascii=False, indent=2).encode("utf-8"),
+        "application/json",
+    )
+
+    record = MusicLicenseRecord(
+        track_id=provenance["track_id"],
+        title=provenance["title"],
+        source_url=ORIGINAL_MUSIC_SOURCE_URL,
+        licence_url=ORIGINAL_MUSIC_LICENCE_URL,
+        permitted_platforms=set(provenance["permitted_platforms"]),
+        commercial_use_allowed=True,
+        attribution_required=False,
+        attribution_text=None,
+        evidence_uri=provenance_uri,
+        object_uri=music_uri,
+    )
+    validate_cross_platform_music(record)
+
+    receipts["music"] = {
+        "status": "stored",
+        "track_id": record.track_id,
+        "title": record.title,
+        "source_url": record.source_url,
+        "licence_url": record.licence_url,
+        "permitted_platforms": sorted(record.permitted_platforms),
+        "commercial_use_allowed": record.commercial_use_allowed,
+        "attribution_required": record.attribution_required,
+        "attribution_text": None,
+        "object_uri": record.object_uri,
+        "evidence_uri": record.evidence_uri,
+        "sha256": provenance["sha256"],
+        "duration_seconds": provenance["duration_seconds"],
+        "origin": provenance["origin"],
+        "third_party_recordings": False,
+        "third_party_samples": False,
+        "third_party_melody_or_soundfont": False,
+        "usage_grant": ORIGINAL_MUSIC_USAGE_GRANT,
+    }
+    job.publish_receipts = receipts
+    db.commit()
+    return record
 
 
 @app.get("/health")
@@ -839,10 +930,6 @@ async def run_cloud_voiceover(payload: VoiceoverTask, db: Session = Depends(get_
     voiceover = (job.publish_receipts or {}).get("voiceover") or {}
     if voiceover.get("status") != "stored":
         raise HTTPException(status_code=503, detail="Voiceover is not durably stored yet.")
-    if not settings.music_catalogue_uri.startswith("s3://"):
-        job.error = "Voiceover is stored. Configure MUSIC_CATALOGUE_URI before rendering."
-        db.commit()
-        return {"id": job.id, "status": job.status.value, "next": "configure_music_catalogue"}
     try:
         task = enqueue_render(job.id)
     except Exception as exc:
@@ -856,23 +943,28 @@ async def run_cloud_voiceover(payload: VoiceoverTask, db: Session = Depends(get_
     dependencies=[Depends(require_cloud_task_identity)],
 )
 async def run_cloud_render(payload: RenderTask, db: Session = Depends(get_db)):
-    """Select a pre-licensed cross-platform music track, render and QC the master."""
+    """Render the master with original procedural music or a validated catalogue track."""
     if not settings.music_catalogue_uri.startswith("s3://"):
-        raise HTTPException(status_code=503, detail="MUSIC_CATALOGUE_URI is not configured.")
-    job = db.get(ContentJob, payload.job_id)
-    if job is None:
-        raise HTTPException(status_code=404, detail="Job not found.")
-    storage = ObjectStorage()
-    try:
-        _music_bytes, record = await asyncio.to_thread(
-            select_licensed_track, storage, settings.music_catalogue_uri, job.id
-        )
-    except MusicCatalogueError as exc:
-        job.error = f"Render is waiting for a valid cross-platform music licence: {str(exc)[:500]}"
-        db.commit()
-        raise HTTPException(status_code=503, detail=job.error) from exc
-    if not record.object_uri:
-        raise HTTPException(status_code=422, detail="Music catalogue item is missing its private object URI.")
+        job = db.get(ContentJob, payload.job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="Job not found.")
+        storage = ObjectStorage()
+        record = await ensure_original_music_track(job, db, storage)
+    else:
+        job = db.get(ContentJob, payload.job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="Job not found.")
+        storage = ObjectStorage()
+        try:
+            _music_bytes, record = await asyncio.to_thread(
+                select_licensed_track, storage, settings.music_catalogue_uri, job.id
+            )
+        except MusicCatalogueError as exc:
+            job.error = f"Render is waiting for a valid cross-platform music licence: {str(exc)[:500]}"
+            db.commit()
+            raise HTTPException(status_code=503, detail=job.error) from exc
+    if not record.object_uri or not record.evidence_uri:
+        raise HTTPException(status_code=422, detail="Music record is missing its private asset or evidence URI.")
 
     from app.schemas import RenderRequest as RenderPayload
     request = RenderPayload(
