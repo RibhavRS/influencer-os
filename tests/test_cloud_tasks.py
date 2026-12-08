@@ -95,3 +95,29 @@ def test_enqueue_render_creates_deterministic_oidc_task(dispatcher):
     assert response["stage"] == "render"
     assert response["duplicate"] is False
 
+
+def test_enqueue_publish_creates_deterministic_oidc_task(dispatcher):
+    service, client = dispatcher
+    response = service.enqueue_publish("job-publish-1", attempt=2, delay_seconds=15)
+    task = client.created[0]["task"]
+    assert task["name"].endswith("/tasks/publish-job-publish-1-2")
+    assert task["http_request"]["url"] == "https://api.example.run.app/internal/tasks/publish"
+    assert task["http_request"]["oidc_token"]["audience"] == "https://api.example.run.app"
+    assert json.loads(task["http_request"]["body"]) == {"job_id": "job-publish-1", "attempt": 2}
+    assert response["stage"] == "publish"
+    assert response["attempt"] == 2
+    assert response["duplicate"] is False
+
+
+def test_enqueue_publish_treats_existing_task_as_idempotent(dispatcher):
+    service, client = dispatcher
+
+    class AlreadyExists(Exception):
+        def code(self):
+            return 6
+
+    client.error = AlreadyExists("task already exists")
+    result = service.enqueue_publish("job-publish-1", attempt=2)
+    assert result["duplicate"] is True
+    assert result["task_name"].endswith("/tasks/publish-job-publish-1-2")
+
