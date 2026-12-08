@@ -1,0 +1,20 @@
+name: InfluencerOS CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: pytest -q
+        env:
+          API_BEARER_TOKEN: ci-test-token
+          DATABASE_URL: sqlite:///./ci.db
