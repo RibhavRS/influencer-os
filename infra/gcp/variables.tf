@@ -36,6 +36,12 @@ variable "service_base_url" {
   default     = ""
 }
 
+variable "api_invoker_member" {
+  description = "Optional Cloud Run invoker principal for manual smoke tests, e.g. user:you@example.com. Leave blank to keep the API private to service identities."
+  type        = string
+  default     = ""
+}
+
 variable "enable_live_automation" {
   description = "Enable Replicate/Vertex providers and Cloud Tasks + daily Cloud Scheduler after smoke tests."
   type        = bool
