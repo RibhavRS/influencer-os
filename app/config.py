@@ -7,15 +7,15 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///./influenceros.db"
     api_bearer_token: str = "dev-only-change-me"
     monthly_budget_inr: float = 1000
-    # Wan 3.0 480p is listed at USD 0.05/output second.
-    # INR 5.70/second includes a conservative FX/tax reserve; set a provider hard cap too.
-    estimated_inr_per_generated_second: float = 5.70
+    # Wan 2.2 I2V Fast 480p is priced at USD 0.05/output video.
+    # Reserve INR 1.25 per generated second for a 5-second clip (~INR 6.25).
+    estimated_inr_per_generated_second: float = 1.25
     publish_enabled: bool = False
     dry_run: bool = True
 
     video_provider: str = "stub"
     replicate_api_token: str = ""
-    replicate_model: str = "alibaba/wan-3"
+    replicate_model: str = "wan-video/wan-2.2-i2v-fast"
     replicate_resolution: str = "480p"
 
     object_storage_endpoint: str = ""
@@ -51,10 +51,17 @@ class Settings(BaseSettings):
             if self.video_provider == "replicate":
                 if not self.replicate_api_token:
                     raise ValueError("REPLICATE_API_TOKEN is required when VIDEO_PROVIDER=replicate.")
-                if self.replicate_model != "alibaba/wan-3":
-                    raise ValueError("Phase 1 supports only the budget-approved alibaba/wan-3 model.")
+                if self.replicate_model != "wan-video/wan-2.2-i2v-fast":
+                    raise ValueError("Phase 1 is locked to wan-video/wan-2.2-i2v-fast.")
                 if self.replicate_resolution != "480p":
                     raise ValueError("Phase 1 locks generation to 480p to protect the monthly budget.")
+                if not all((
+                    self.object_storage_endpoint,
+                    self.object_storage_bucket,
+                    self.object_storage_access_key,
+                    self.object_storage_secret_key,
+                )):
+                    raise ValueError("Private S3-compatible object storage is required for video generation.")
         return self
 
 
