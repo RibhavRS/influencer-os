@@ -91,7 +91,7 @@ def test_enqueue_render_creates_deterministic_oidc_task(dispatcher):
     task = client.created[0]["task"]
     assert task["name"].endswith("/tasks/render-job-render-1-1")
     assert task["http_request"]["url"] == "https://api.example.run.app/internal/tasks/render"
-    assert json.loads(task["http_request"]["body"]) == {"job_id": "job-render-1"}
+    assert json.loads(task["http_request"]["body"]) == {"job_id": "job-render-1", "attempt": 1}
     assert response["stage"] == "render"
     assert response["duplicate"] is False
 
