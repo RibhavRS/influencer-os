@@ -28,6 +28,8 @@ def validate_cross_platform_music(record: MusicLicenseRecord, today: date | None
         raise ValueError("Music source and licence URLs are required")
     if not record.evidence_uri:
         raise ValueError("A saved copy or durable URI of licence evidence is required")
+    if record.commercial_use_allowed is not True:
+        raise ValueError("Music licence does not permit commercial use")
     if record.valid_until and record.valid_until < today:
         raise ValueError("Music licence has expired")
     if record.attribution_required and not record.attribution_text:
