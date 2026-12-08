@@ -58,6 +58,7 @@ class Settings(BaseSettings):
     cloud_scheduler_service_account_email: str = ""
     cloud_scheduler_audience: str = ""
     aanya_reference_object_uri: str = ""
+    music_catalogue_uri: str = ""
 
     meta_graph_api_version: str = "v27.0"
     meta_ig_user_id: str = ""
@@ -104,6 +105,8 @@ class Settings(BaseSettings):
                 raise ValueError("Live automation requires VIDEO_PROVIDER=replicate and REPLICATE_API_TOKEN.")
             if not self.aanya_reference_object_uri.startswith("s3://"):
                 raise ValueError("Live automation requires AANYA_REFERENCE_OBJECT_URI in private R2.")
+            if not self.music_catalogue_uri.startswith("s3://"):
+                raise ValueError("Live automation requires a private cross-platform music catalogue in R2.")
             if not self.cloud_tasks_enabled:
                 raise ValueError("Live automation requires Cloud Tasks for unattended video polling.")
             if not self.cloud_scheduler_service_account_email or not self.cloud_scheduler_audience:
