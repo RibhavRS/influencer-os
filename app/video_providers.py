@@ -5,9 +5,13 @@ import httpx
 
 
 class ReplicateVideoProvider:
-    """Async Replicate adapter for the budget-capped Alibaba Wan 3.0 model."""
+    """Async Replicate Wan 2.2 I2V Fast adapter for portrait Aanya scenes.
 
-    MODEL = "alibaba/wan-3"
+    Wan 2.2 I2V Fast is billed per output video at the selected 480p base
+    setting. Keep interpolation disabled to avoid the higher priced variant.
+    """
+
+    MODEL = "wan-video/wan-2.2-i2v-fast"
 
     def __init__(
         self,
@@ -22,7 +26,7 @@ class ReplicateVideoProvider:
         if not re.fullmatch(r"[a-z0-9.-]+/[a-z0-9.-]+", model):
             raise ValueError("Replicate model must use owner/name format.")
         if model != self.MODEL:
-            raise ValueError("Phase 1 supports only alibaba/wan-3.")
+            raise ValueError("Phase 1 supports only wan-video/wan-2.2-i2v-fast.")
         if resolution != "480p":
             raise ValueError("Phase 1 is locked to 480p to protect the monthly budget.")
         self.api_token = api_token.strip()
@@ -35,8 +39,6 @@ class ReplicateVideoProvider:
         return {
             "Authorization": f"Bearer {self.api_token}",
             "Content-Type": "application/json",
-            "Prefer": "wait=5",
-            "Cancel-After": "5m",
         }
 
     async def submit(
@@ -44,24 +46,32 @@ class ReplicateVideoProvider:
         prompt: str,
         reference_image_url: str,
         num_frames: int = 81,
+        last_image_url: str | None = None,
         seed: int | None = None,
     ) -> dict[str, Any]:
         if not prompt.strip():
             raise ValueError("Prompt cannot be blank.")
         if not reference_image_url.startswith("https://"):
             raise ValueError("Reference image must be a provider-accessible HTTPS URL.")
-        if num_frames != 81:
-            raise ValueError("Phase 1 generation is fixed at 5 seconds (81 legacy frame units).")
+        if not 81 <= num_frames <= 121:
+            raise ValueError("Wan 2.2 I2V Fast accepts 81–121 frames.")
+        if last_image_url and not last_image_url.startswith("https://"):
+            raise ValueError("Last frame image must use HTTPS.")
 
         model_owner, model_name = self.model.split("/", maxsplit=1)
         model_input: dict[str, Any] = {
-            "prompt": prompt.strip(),
             "image": reference_image_url,
+            "prompt": prompt.strip(),
+            "go_fast": True,
+            "num_frames": num_frames,
             "resolution": self.resolution,
-            "duration": 5,
-            "enable_prompt_expansion": True,
-            "negative_prompt": "identity drift, face changes, extra fingers, text, subtitles, watermark",
+            "aspect_ratio": "9:16",
+            "frames_per_second": 16,
+            "interpolate_output": False,
+            "sample_shift": 12,
         }
+        if last_image_url:
+            model_input["last_image"] = last_image_url
         if seed is not None:
             model_input["seed"] = seed
 
@@ -92,7 +102,10 @@ class ReplicateVideoProvider:
             "poll_url": poll_url,
             "created_at": prediction.get("created_at"),
             "estimated_resolution": self.resolution,
-            "duration_seconds": 5,
+            "num_frames": num_frames,
+            "frames_per_second": 16,
+            "aspect_ratio": "9:16",
+            "interpolation_enabled": False,
         }
 
     async def poll(self, poll_url: str) -> dict[str, Any]:
@@ -114,6 +127,7 @@ class ReplicateVideoProvider:
         status = prediction.get("status")
         if status not in {"starting", "processing", "succeeded", "failed", "canceled"}:
             raise RuntimeError(f"Unexpected Replicate prediction status: {status!r}")
+
         output = prediction.get("output")
         output_url = output if isinstance(output, str) else None
         if isinstance(output, list):
