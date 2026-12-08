@@ -3,16 +3,16 @@ steps:
     args:
       - "build"
       - "-t"
-      - "\${_LOCATION}-docker.pkg.dev/$PROJECT_ID/influencer-os/influencer-os:$COMMIT_SHA"
+      - "${_LOCATION}-docker.pkg.dev/$PROJECT_ID/influencer-os/influencer-os:$COMMIT_SHA"
       - "."
 
   - name: "gcr.io/cloud-builders/docker"
     args:
       - "push"
-      - "\${_LOCATION}-docker.pkg.dev/$PROJECT_ID/influencer-os/influencer-os:$COMMIT_SHA"
+      - "${_LOCATION}-docker.pkg.dev/$PROJECT_ID/influencer-os/influencer-os:$COMMIT_SHA"
 
 images:
-  - "\${_LOCATION}-docker.pkg.dev/$PROJECT_ID/influencer-os/influencer-os:$COMMIT_SHA"
+  - "${_LOCATION}-docker.pkg.dev/$PROJECT_ID/influencer-os/influencer-os:$COMMIT_SHA"
 
 substitutions:
   _LOCATION: "asia-south1"
