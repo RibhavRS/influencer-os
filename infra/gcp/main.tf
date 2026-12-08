@@ -112,6 +112,13 @@ resource "google_service_account_iam_member" "tasks_agent_can_sign" {
   member             = "serviceAccount:service-${data.google_project.current.number}@gcp-sa-cloudtasks.iam.gserviceaccount.com"
 }
 
+resource "google_service_account_iam_member" "scheduler_test_impersonator" {
+  count              = var.enable_live_automation && length(trimspace(var.scheduler_test_impersonator_member)) > 0 ? 1 : 0
+  service_account_id = google_service_account.scheduler.name
+  role               = "roles/iam.serviceAccountTokenCreator"
+  member             = var.scheduler_test_impersonator_member
+}
+
 resource "google_service_account_iam_member" "scheduler_agent_can_sign" {
   count              = var.enable_daily_scheduler ? 1 : 0
   service_account_id = google_service_account.scheduler.name
