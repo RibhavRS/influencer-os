@@ -138,3 +138,16 @@ def test_failed_generation_reservation_still_counts_toward_monthly_cap(monkeypat
     }
     second = client.post("/v1/jobs", json=second_payload, headers=AUTH)
     assert second.status_code == 402
+
+
+def test_daily_idea_endpoint_returns_candidates_without_claiming_live_trends():
+    response = client.post(
+        "/v1/planning/ideas",
+        json={"context": "Recently covered: cafe diary", "count": 3},
+        headers=AUTH,
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["count"] == 3
+    assert len(body["ideas"]) == 3
+    assert body["trend_research_included"] is False
