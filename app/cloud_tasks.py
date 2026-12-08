@@ -169,10 +169,10 @@ class CloudTaskDispatcher:
         try:
             response = self.client.create_task(request={"parent": parent, "task": task})
             name = getattr(response, "name", task_name)
-            return {"task_name": name, "attempt": attempt, "duplicate": False}
+            return {"task_name": name, "stage": "render", "attempt": attempt, "duplicate": False}
         except Exception as exc:
             code = getattr(exc, "code", None)
             code_value = code() if callable(code) else code
             if str(code_value) in {"6", "ALREADY_EXISTS"}:
-                return {"task_name": task_name, "attempt": attempt, "duplicate": True}
+                return {"task_name": task_name, "stage": "render", "attempt": attempt, "duplicate": True}
             raise
