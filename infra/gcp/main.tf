@@ -9,6 +9,7 @@ locals {
     "aiplatform.googleapis.com",
     "iam.googleapis.com",
     "iamcredentials.googleapis.com",
+    "cloudbuild.googleapis.com",
   ])
 }
 
@@ -267,7 +268,7 @@ resource "google_cloud_run_v2_service" "api" {
 
       env {
         name  = "CLOUD_SCHEDULER_ENABLED"
-        value = tostring(var.enable_live_automation)
+        value = tostring(var.enable_daily_scheduler)
       }
       env {
         name  = "CLOUD_SCHEDULER_SERVICE_ACCOUNT_EMAIL"
@@ -321,6 +322,10 @@ resource "google_cloud_run_v2_service" "api" {
     }
 
     precondition {
+      condition     = !var.enable_daily_scheduler || var.enable_live_automation
+      error_message = "Daily scheduling requires live provider integrations to be enabled."
+    }
+    precondition {
       condition     = !var.enable_public_publishing || var.enable_live_automation
       error_message = "Public publishing requires live automation to be enabled."
     }
@@ -347,7 +352,7 @@ resource "google_cloud_run_v2_service_iam_member" "task_invoker" {
 }
 
 resource "google_cloud_run_v2_service_iam_member" "scheduler_invoker" {
-  count    = var.enable_live_automation ? 1 : 0
+  count    = var.enable_daily_scheduler ? 1 : 0
   project  = var.project_id
   location = var.region
   name     = google_cloud_run_v2_service.api[0].name
@@ -356,7 +361,7 @@ resource "google_cloud_run_v2_service_iam_member" "scheduler_invoker" {
 }
 
 resource "google_cloud_scheduler_job" "daily" {
-  count            = var.enable_live_automation ? 1 : 0
+  count            = var.enable_daily_scheduler ? 1 : 0
   name             = "influencer-os-daily-content"
   description      = "Start Aanya's daily idea, script and video generation pipeline."
   region           = var.region
