@@ -30,3 +30,32 @@ class VideoGenerateRequest(BaseModel):
 class VideoPollTask(BaseModel):
     job_id: str = Field(min_length=36, max_length=36)
     attempt: int = Field(ge=1, le=50)
+
+
+
+class RenderRequest(BaseModel):
+    music_object_uri: str = Field(min_length=12, max_length=1024)
+    track_id: str = Field(min_length=1, max_length=120)
+    track_title: str = Field(min_length=1, max_length=200)
+    source_url: HttpUrl
+    licence_url: HttpUrl
+    permitted_platforms: list[str] = Field(min_length=1, max_length=8)
+    commercial_use_allowed: bool
+    attribution_required: bool = False
+    attribution_text: str | None = Field(default=None, max_length=1000)
+    valid_until: str | None = Field(default=None, max_length=10)
+    evidence_uri: str = Field(min_length=12, max_length=1024)
+
+    @field_validator("music_object_uri", "evidence_uri")
+    @classmethod
+    def require_private_s3_uri(cls, value: str) -> str:
+        if not value.startswith("s3://"):
+            raise ValueError("Music and licence evidence must be stored in private S3/R2.")
+        return value
+
+    @field_validator("source_url", "licence_url")
+    @classmethod
+    def require_https_licence_urls(cls, value: HttpUrl) -> HttpUrl:
+        if value.scheme != "https":
+            raise ValueError("Music source and licence URLs must use HTTPS.")
+        return value
