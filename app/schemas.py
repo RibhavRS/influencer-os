@@ -5,9 +5,13 @@ class JobCreate(BaseModel):
     idea: str = Field(min_length=8, max_length=1000)
     duration_seconds: int = Field(default=15, ge=5, le=30)
     idempotency_key: str = Field(min_length=8, max_length=160)
-    # The first release reserves one 5-second Wan scene for every planned job.
-    # The caller cannot lower this value to bypass the monthly spend guard.
+    # Every job reserves one 5-second Wan scene; callers cannot understate spend.
     estimated_generation_seconds: int = Field(default=5, ge=5, le=5)
+
+
+class IdeaRequest(BaseModel):
+    context: str = Field(default="", max_length=3000)
+    count: int = Field(default=5, ge=1, le=5)
 
 
 class VideoGenerateRequest(BaseModel):
