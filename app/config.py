@@ -17,12 +17,14 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     @model_validator(mode="after")
-    def require_production_secrets_and_database(self):
+    def enforce_production_security(self):
         if self.app_env.lower() == "production":
             if self.api_bearer_token == "dev-only-change-me" or len(self.api_bearer_token) < 32:
-                raise ValueError("Production requires API_BEARER_TOKEN with at least 32 characters.")
-            if not self.database_url.startswith("postgresql"):
+                raise ValueError("Production requires a unique API_BEARER_TOKEN of at least 32 characters.")
+            if not self.database_url.startswith(("postgresql://", "postgresql+psycopg://")):
                 raise ValueError("Production requires a managed PostgreSQL DATABASE_URL.")
+            if self.publish_enabled and self.dry_run:
+                raise ValueError("PUBLISH_ENABLED and DRY_RUN conflict; set DRY_RUN=false only after release gates pass.")
         return self
 
 
