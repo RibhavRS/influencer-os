@@ -118,7 +118,9 @@ resource "google_cloud_run_v2_service" "api" {
 
     containers {
       image = var.image_uri
-      ports { container_port = 8080 }
+      ports {
+        container_port = 8080
+      }
       resources {
         limits = {
           cpu    = var.cloud_run_cpu
@@ -126,39 +128,141 @@ resource "google_cloud_run_v2_service" "api" {
         }
       }
 
-      env { name = "APP_ENV" value = "production" }
-      env { name = "PORT" value = "8080" }
-      env { name = "PUBLISH_ENABLED" value = "false" }
-      env { name = "DRY_RUN" value = "true" }
+      env {
 
-      env { name = "LLM_PROVIDER" value = "vertex" }
-      env { name = "VERTEX_PROJECT" value = var.project_id }
-      env { name = "VERTEX_LOCATION" value = "global" }
-      env { name = "TTS_PROVIDER" value = "vertex" }
-      env { name = "TTS_MODEL" value = "gemini-3.8-flash-lite-tts" }
-      env { name = "TTS_VOICE" value = "Zephyr" }
+        name  = "APP_ENV"
 
-      env { name = "VIDEO_PROVIDER" value = "replicate" }
-      env { name = "REPLICATE_MODEL" value = "wan-video/wan-2.2-i2v-fast" }
-      env { name = "REPLICATE_RESOLUTION" value = "480p" }
+        value = "production"
 
-      env { name = "OBJECT_STORAGE_ENDPOINT" value = var.r2_endpoint }
-      env { name = "OBJECT_STORAGE_BUCKET" value = var.r2_bucket }
-      env { name = "OBJECT_STORAGE_PREFIX" value = "aanya" }
-      env { name = "OBJECT_STORAGE_REGION" value = "auto" }
-      env { name = "AANYA_REFERENCE_OBJECT_URI" value = var.aanya_reference_object_uri }
+      }
+      env {
+        name  = "PORT"
+        value = "8080"
+      }
+      env {
+        name  = "PUBLISH_ENABLED"
+        value = "false"
+      }
+      env {
+        name  = "DRY_RUN"
+        value = "true"
+      }
 
-      env { name = "CLOUD_TASKS_ENABLED" value = tostring(var.enable_orchestration) }
-      env { name = "CLOUD_TASKS_PROJECT" value = var.project_id }
-      env { name = "CLOUD_TASKS_LOCATION" value = var.region }
-      env { name = "CLOUD_TASKS_QUEUE" value = google_cloud_tasks_queue.pipeline.name }
-      env { name = "CLOUD_TASKS_BASE_URL" value = var.service_base_url }
-      env { name = "CLOUD_TASKS_AUDIENCE" value = var.service_base_url }
-      env { name = "CLOUD_TASKS_SERVICE_ACCOUNT_EMAIL" value = google_service_account.task_callback.email }
+      env {
 
-      env { name = "CLOUD_SCHEDULER_ENABLED" value = tostring(var.enable_orchestration) }
-      env { name = "CLOUD_SCHEDULER_SERVICE_ACCOUNT_EMAIL" value = google_service_account.scheduler.email }
-      env { name = "CLOUD_SCHEDULER_AUDIENCE" value = var.service_base_url }
+        name  = "LLM_PROVIDER"
+
+        value = "vertex"
+
+      }
+      env {
+        name  = "VERTEX_PROJECT"
+        value = var.project_id
+      }
+      env {
+        name  = "VERTEX_LOCATION"
+        value = "global"
+      }
+      env {
+        name  = "TTS_PROVIDER"
+        value = "vertex"
+      }
+      env {
+        name  = "TTS_MODEL"
+        value = "gemini-3.8-flash-lite-tts"
+      }
+      env {
+        name  = "TTS_VOICE"
+        value = "Zephyr"
+      }
+
+      env {
+
+        name  = "VIDEO_PROVIDER"
+
+        value = "replicate"
+
+      }
+      env {
+        name  = "REPLICATE_MODEL"
+        value = "wan-video/wan-2.2-i2v-fast"
+      }
+      env {
+        name  = "REPLICATE_RESOLUTION"
+        value = "480p"
+      }
+
+      env {
+
+        name  = "OBJECT_STORAGE_ENDPOINT"
+
+        value = var.r2_endpoint
+
+      }
+      env {
+        name  = "OBJECT_STORAGE_BUCKET"
+        value = var.r2_bucket
+      }
+      env {
+        name  = "OBJECT_STORAGE_PREFIX"
+        value = "aanya"
+      }
+      env {
+        name  = "OBJECT_STORAGE_REGION"
+        value = "auto"
+      }
+      env {
+        name  = "AANYA_REFERENCE_OBJECT_URI"
+        value = var.aanya_reference_object_uri
+      }
+
+      env {
+
+        name  = "CLOUD_TASKS_ENABLED"
+
+        value = tostring(var.enable_live_automation)
+
+      }
+      env {
+        name  = "CLOUD_TASKS_PROJECT"
+        value = var.project_id
+      }
+      env {
+        name  = "CLOUD_TASKS_LOCATION"
+        value = var.region
+      }
+      env {
+        name  = "CLOUD_TASKS_QUEUE"
+        value = google_cloud_tasks_queue.pipeline.name
+      }
+      env {
+        name  = "CLOUD_TASKS_BASE_URL"
+        value = var.service_base_url
+      }
+      env {
+        name  = "CLOUD_TASKS_AUDIENCE"
+        value = var.service_base_url
+      }
+      env {
+        name  = "CLOUD_TASKS_SERVICE_ACCOUNT_EMAIL"
+        value = google_service_account.task_callback.email
+      }
+
+      env {
+
+        name  = "CLOUD_SCHEDULER_ENABLED"
+
+        value = tostring(var.enable_live_automation)
+
+      }
+      env {
+        name  = "CLOUD_SCHEDULER_SERVICE_ACCOUNT_EMAIL"
+        value = google_service_account.scheduler.email
+      }
+      env {
+        name  = "CLOUD_SCHEDULER_AUDIENCE"
+        value = var.service_base_url
+      }
 
       dynamic "env" {
         for_each = var.secret_env_bindings
@@ -177,7 +281,7 @@ resource "google_cloud_run_v2_service" "api" {
 
   lifecycle {
     precondition {
-      condition     = !var.enable_orchestration || length(trimspace(var.service_base_url)) > 0
+      condition     = !var.enable_live_automation || length(trimspace(var.service_base_url)) > 0
       error_message = "Set service_base_url to the Cloud Run URL from the first apply before enabling orchestration."
     }
   }
@@ -209,7 +313,7 @@ resource "google_cloud_run_v2_service_iam_member" "scheduler_invoker" {
 }
 
 resource "google_cloud_scheduler_job" "daily" {
-  count            = var.enable_orchestration ? 1 : 0
+  count            = var.enable_live_automation ? 1 : 0
   name             = "influencer-os-daily-content"
   description      = "Start Aanya's daily idea, script and video generation pipeline."
   region           = var.region
