@@ -66,6 +66,7 @@ class Settings(BaseSettings):
     youtube_client_id: str = ""
     youtube_client_secret: str = ""
     youtube_refresh_token: str = ""
+    youtube_privacy_status: str = "public"
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
@@ -80,6 +81,14 @@ class Settings(BaseSettings):
             raise ValueError("Production requires managed PostgreSQL.")
         if self.publish_enabled and self.dry_run:
             raise ValueError("PUBLISH_ENABLED and DRY_RUN conflict.")
+
+        if self.publish_enabled:
+            if not all((self.meta_ig_user_id, self.meta_access_token)):
+                raise ValueError("Publishing requires META_IG_USER_ID and META_ACCESS_TOKEN.")
+            if not all((self.youtube_client_id, self.youtube_client_secret, self.youtube_refresh_token)):
+                raise ValueError("Publishing requires YouTube OAuth client ID, client secret and refresh token.")
+            if self.youtube_privacy_status not in {"public", "unlisted", "private"}:
+                raise ValueError("YOUTUBE_PRIVACY_STATUS must be public, unlisted or private.")
 
         if self.llm_provider == "gemini" and not self.llm_api_key:
             raise ValueError("LLM_API_KEY is required when LLM_PROVIDER=gemini.")
