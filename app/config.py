@@ -34,14 +34,6 @@ class Settings(BaseSettings):
         "Read the exact text; do not add or paraphrase words."
     )
 
-    # Optional Vertex AI settings are retained for future ADC-based integrations.
-    vertex_project: str = ""
-    vertex_location: str = "global"
-    vertex_text_model: str = "gemini-3.8-flash"
-    vertex_tts_model: str = "gemini-3.8-flash-tts"
-    vertex_tts_voice: str = "Zephyr"
-    vertex_tts_style: str = "Warm, friendly, natural Indian English lifestyle storyteller."
-
     object_storage_endpoint: str = ""
     object_storage_bucket: str = ""
     object_storage_access_key: str = ""
@@ -76,36 +68,35 @@ class Settings(BaseSettings):
                 raise ValueError("Production requires managed PostgreSQL.")
             if self.publish_enabled and self.dry_run:
                 raise ValueError("PUBLISH_ENABLED and DRY_RUN conflict.")
-            if self.llm_provider == "gemini" and not self.llm_api_key:
-                raise ValueError("LLM_API_KEY is required when LLM_PROVIDER=gemini.")
-            if self.tts_provider == "gemini" and not self.tts_api_key:
-                raise ValueError("TTS_API_KEY is required when TTS_PROVIDER=gemini.")
-            if self.video_provider == "replicate":
-                if not self.replicate_api_token:
-                    raise ValueError("REPLICATE_API_TOKEN is required when VIDEO_PROVIDER=replicate.")
-                if self.replicate_model != "wan-video/wan-2.2-i2v-fast":
-                    raise ValueError("Phase 1 uses only wan-video/wan-2.2-i2v-fast.")
-                if self.replicate_resolution != "480p":
-                    raise ValueError("Phase 1 production is locked to 480p to protect the monthly budget.")
-                if not all((
-                    self.object_storage_endpoint,
-                    self.object_storage_bucket,
-                    self.object_storage_access_key,
-                    self.object_storage_secret_key,
-                )):
-                    raise ValueError("Private R2/S3 storage is required when VIDEO_PROVIDER=replicate.")
-                if not self.cloud_tasks_enabled:
-                    raise ValueError("Cloud Tasks must be enabled for unattended video polling.")
-                if not all((
-                    self.cloud_tasks_project,
-                    self.cloud_tasks_location,
-                    self.cloud_tasks_queue,
-                    self.cloud_tasks_base_url,
-                    self.cloud_tasks_service_account_email,
-                )):
-                    raise ValueError("Cloud Tasks project, queue, API URL and service account are required.")
-                if not 1 <= self.cloud_tasks_max_video_poll_attempts <= 50:
-                    raise ValueError("CLOUD_TASKS_MAX_VIDEO_POLL_ATTEMPTS must be between 1 and 50.")
+            if self.llm_provider != "gemini" or not self.llm_api_key:
+                raise ValueError("Production requires LLM_PROVIDER=gemini and LLM_API_KEY in the secret manager.")
+            if self.tts_provider != "gemini" or not (self.tts_api_key or self.llm_api_key):
+                raise ValueError("Production requires Gemini TTS and a Gemini API key in the secret manager.")
+            if self.video_provider != "replicate" or not self.replicate_api_token:
+                raise ValueError("Production requires VIDEO_PROVIDER=replicate and REPLICATE_API_TOKEN.")
+            if self.replicate_model != "wan-video/wan-2.2-i2v-fast":
+                raise ValueError("Phase 1 uses only wan-video/wan-2.2-i2v-fast.")
+            if self.replicate_resolution != "480p":
+                raise ValueError("Phase 1 production is locked to 480p to protect the monthly budget.")
+            if not all((
+                self.object_storage_endpoint,
+                self.object_storage_bucket,
+                self.object_storage_access_key,
+                self.object_storage_secret_key,
+            )):
+                raise ValueError("Private R2/S3 storage is required for production.")
+            if not self.cloud_tasks_enabled:
+                raise ValueError("Cloud Tasks must be enabled for unattended video polling.")
+            if not all((
+                self.cloud_tasks_project,
+                self.cloud_tasks_location,
+                self.cloud_tasks_queue,
+                self.cloud_tasks_base_url,
+                self.cloud_tasks_service_account_email,
+            )):
+                raise ValueError("Cloud Tasks project, queue, API URL and service account are required.")
+            if not 1 <= self.cloud_tasks_max_video_poll_attempts <= 50:
+                raise ValueError("CLOUD_TASKS_MAX_VIDEO_POLL_ATTEMPTS must be between 1 and 50.")
         return self
 
 
