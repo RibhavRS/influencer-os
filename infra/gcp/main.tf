@@ -141,11 +141,11 @@ resource "google_cloud_run_v2_service" "api" {
       }
       env {
         name  = "PUBLISH_ENABLED"
-        value = "false"
+        value = tostring(var.enable_public_publishing)
       }
       env {
         name  = "DRY_RUN"
-        value = "true"
+        value = tostring(!var.enable_public_publishing)
       }
 
       env {
