@@ -1,25 +1,42 @@
-# InfluencerOS — Cloud-first creator automation
+# InfluencerOS — cloud-first creator automation
 
-InfluencerOS is the cloud production system for Aanya Sharma, a fictional AI-generated lifestyle creator. Target pipeline: trend research → idea → script → video generation → voiceover → captions/music/editing → QC → Instagram + YouTube publishing → analytics.
+InfluencerOS is the cloud production system for Aanya Sharma, a fictional AI-generated lifestyle creator. Target flow: trend research → idea → script → video generation → voiceover → captions/music/editing → QC → Instagram + YouTube publishing → analytics.
 
-## Status
-This repository is the Phase 1 foundation. It is **not yet a production-ready autopublisher**.
+## Current status
 
-Implemented: FastAPI application and job endpoints; PostgreSQL-compatible SQLAlchemy persistence; idempotent job creation; estimated monthly budget gate; stub script provider and explicit unconfigured video-provider failure; FFprobe media inspection utility; Dockerfile and n8n daily workflow template; initial pytest tests and GitHub Actions CI.
+Phase 1 foundation is committed. This is **not yet a production-ready autopublisher**.
 
-Pending: real trend/LLM adapter; async image-reference video provider; TTS; cloud object storage; caption generation and burned-in caption verification; music catalogue with cross-platform licence metadata; Meta Instagram Graph API and YouTube Data API publisher adapters; publication reconciliation and analytics ingestion; cloud deployment; full end-to-end provider/platform tests.
+Implemented:
+- FastAPI API and protected job endpoints.
+- PostgreSQL-compatible SQLAlchemy job persistence.
+- Idempotent job creation and a monthly estimated-cost guard.
+- Script-provider stub and explicit unconfigured video-provider failure.
+- FFprobe media inspection utility and initial rendering helper.
+- Docker container definition.
+- n8n workflow reference template.
+- GitHub Actions CI and initial API tests.
+- Cloud deployment, content profile and production-gate documentation.
+
+Pending:
+- Real daily idea research and LLM adapter.
+- Asynchronous image-reference video-generation adapter.
+- TTS adapter and voice configuration.
+- Private cloud object-storage integration.
+- Caption generation and proof that captions are burned into the final MP4.
+- Cross-platform music licence catalogue.
+- Meta and YouTube publisher adapters, retries and reconciliation.
+- Cloud resources, secrets and deployment.
+- End-to-end tests against real providers and test social destinations.
 
 ## Safety defaults
-- `PUBLISH_ENABLED=false`
-- `DRY_RUN=true`
-- n8n workflow template is inactive
-- No secrets are committed
-- Current provider implementations do not invoke paid generation or publishing APIs
+- PUBLISH_ENABLED=false
+- DRY_RUN=true
+- The n8n workflow reference is inactive.
+- No secrets are committed.
+- No real paid provider calls are made by the stub providers.
 
-## Run tests
-```bash
-pip install -r requirements.txt
-pytest -q
-```
+## Test
+Install dependencies from requirements.txt and run: PYTHONPATH=. pytest -q
 
-See `docs/CLOUD_DEPLOYMENT.md` and `docs/PRODUCTION_GATES.md`.
+## Deployment
+See docs/INFRASTRUCTURE_DECISION.md, docs/CLOUD_DEPLOYMENT.md and docs/PRODUCTION_GATES.md.
