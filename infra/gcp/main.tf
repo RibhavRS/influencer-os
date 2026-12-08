@@ -151,8 +151,7 @@ resource "google_cloud_run_v2_service" "api" {
       env {
 
         name  = "LLM_PROVIDER"
-
-        value = "vertex"
+        value = var.enable_live_automation ? "vertex" : "stub"
 
       }
       env {
@@ -165,7 +164,7 @@ resource "google_cloud_run_v2_service" "api" {
       }
       env {
         name  = "TTS_PROVIDER"
-        value = "vertex"
+        value = var.enable_live_automation ? "vertex" : "stub"
       }
       env {
         name  = "TTS_MODEL"
@@ -179,8 +178,7 @@ resource "google_cloud_run_v2_service" "api" {
       env {
 
         name  = "VIDEO_PROVIDER"
-
-        value = "replicate"
+        value = var.enable_live_automation ? "replicate" : "stub"
 
       }
       env {
@@ -281,8 +279,19 @@ resource "google_cloud_run_v2_service" "api" {
 
   lifecycle {
     precondition {
-      condition     = !var.enable_live_automation || length(trimspace(var.service_base_url)) > 0
-      error_message = "Set service_base_url to the Cloud Run URL from the first apply before enabling orchestration."
+      condition = (
+        contains(keys(var.secret_env_bindings), "API_BEARER_TOKEN") &&
+        contains(keys(var.secret_env_bindings), "DATABASE_URL")
+      ) && (
+        !var.enable_live_automation || (
+          length(trimspace(var.service_base_url)) > 0 &&
+          startswith(var.aanya_reference_object_uri, "s3://") &&
+          contains(keys(var.secret_env_bindings), "REPLICATE_API_TOKEN") &&
+          contains(keys(var.secret_env_bindings), "OBJECT_STORAGE_ACCESS_KEY") &&
+          contains(keys(var.secret_env_bindings), "OBJECT_STORAGE_SECRET_KEY")
+        )
+      )
+      error_message = "Always provide API_BEARER_TOKEN and DATABASE_URL secrets. Live automation also requires the Cloud Run URL, Aanya R2 reference URI, Replicate token and R2 access/secret keys."
     }
   }
 
