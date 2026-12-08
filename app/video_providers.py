@@ -5,7 +5,7 @@ import httpx
 
 
 class ReplicateVideoProvider:
-    """Async Replicate Wan 2.2 I2V Fast adapter for budget-capped Aanya scenes."""
+    """Async Replicate Wan 2.2 I2V Fast adapter for short Aanya scenes."""
 
     MODEL = "wan-video/wan-2.2-i2v-fast"
 
@@ -22,7 +22,7 @@ class ReplicateVideoProvider:
         if not re.fullmatch(r"[a-z0-9.-]+/[a-z0-9.-]+", model):
             raise ValueError("Replicate model must use owner/name format.")
         if model != self.MODEL:
-            raise ValueError("Phase 1 supports only Wan 2.2 I2V Fast.")
+            raise ValueError("Phase 1 supports only wan-video/wan-2.2-i2v-fast.")
         if resolution != "480p":
             raise ValueError("Phase 1 is locked to 480p to protect the monthly budget.")
         self.api_token = api_token.strip()
@@ -42,6 +42,7 @@ class ReplicateVideoProvider:
         prompt: str,
         reference_image_url: str,
         num_frames: int = 81,
+        last_image_url: str | None = None,
         seed: int | None = None,
     ) -> dict[str, Any]:
         if not prompt.strip():
@@ -50,9 +51,8 @@ class ReplicateVideoProvider:
             raise ValueError("Reference image must be a provider-accessible HTTPS URL.")
         if not 81 <= num_frames <= 121:
             raise ValueError("Wan 2.2 I2V Fast accepts 81–121 frames.")
-        # At 16 FPS, 81 frames are the model's recommended ~5-second clip.
-        if num_frames != 81:
-            raise ValueError("Phase 1 is limited to the budgeted 5-second generation.")
+        if last_image_url and not last_image_url.startswith("https://"):
+            raise ValueError("Last frame image must use HTTPS.")
 
         model_owner, model_name = self.model.split("/", maxsplit=1)
         model_input: dict[str, Any] = {
@@ -65,6 +65,8 @@ class ReplicateVideoProvider:
             "interpolate_output": False,
             "sample_shift": 12,
         }
+        if last_image_url:
+            model_input["last_image"] = last_image_url
         if seed is not None:
             model_input["seed"] = seed
 
@@ -97,7 +99,6 @@ class ReplicateVideoProvider:
             "estimated_resolution": self.resolution,
             "num_frames": num_frames,
             "frames_per_second": 16,
-            "duration_seconds": 5,
         }
 
     async def poll(self, poll_url: str) -> dict[str, Any]:
@@ -125,8 +126,7 @@ class ReplicateVideoProvider:
             output_url = next((item for item in output if isinstance(item, str)), None)
         if isinstance(output, dict):
             output_url = next(
-                (output[key] for key in ("url", "video", "mp4")
-                 if isinstance(output.get(key), str)),
+                (output[key] for key in ("url", "video", "mp4") if isinstance(output.get(key), str)),
                 None,
             )
         return {
