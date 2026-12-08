@@ -59,3 +59,11 @@ class RenderRequest(BaseModel):
         if value.scheme != "https":
             raise ValueError("Music source and licence URLs must use HTTPS.")
         return value
+
+
+class VoiceoverTask(BaseModel):
+    job_id: str = Field(min_length=36, max_length=36)
+
+
+class RenderTask(BaseModel):
+    job_id: str = Field(min_length=36, max_length=36)
