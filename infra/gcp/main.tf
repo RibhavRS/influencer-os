@@ -4,10 +4,30 @@ locals {
     "cloudtasks.googleapis.com",
     "cloudscheduler.googleapis.com",
     "artifactregistry.googleapis.com",
+    "cloudbuild.googleapis.com",
     "secretmanager.googleapis.com",
     "aiplatform.googleapis.com",
     "iam.googleapis.com",
     "iamcredentials.googleapis.com",
+  ])
+
+  base_secret_names = toset([
+    "DATABASE_URL",
+    "API_BEARER_TOKEN",
+  ])
+
+  live_secret_names = toset([
+    "REPLICATE_API_TOKEN",
+    "OBJECT_STORAGE_ACCESS_KEY",
+    "OBJECT_STORAGE_SECRET_KEY",
+  ])
+
+  publishing_secret_names = toset([
+    "META_IG_USER_ID",
+    "META_ACCESS_TOKEN",
+    "YOUTUBE_CLIENT_ID",
+    "YOUTUBE_CLIENT_SECRET",
+    "YOUTUBE_REFRESH_TOKEN",
   ])
 }
 
@@ -27,11 +47,13 @@ resource "google_service_account" "runtime" {
   display_name = "InfluencerOS Cloud Run runtime"
   depends_on   = [google_project_service.apis]
 }
+
 resource "google_service_account" "task_callback" {
   account_id   = "influencer-os-task"
   display_name = "InfluencerOS Cloud Tasks callback identity"
   depends_on   = [google_project_service.apis]
 }
+
 resource "google_service_account" "scheduler" {
   account_id   = "influencer-os-scheduler"
   display_name = "InfluencerOS Cloud Scheduler identity"
@@ -49,10 +71,12 @@ resource "google_artifact_registry_repository" "app" {
 resource "google_cloud_tasks_queue" "pipeline" {
   name     = "influencer-os-pipeline"
   location = var.region
+
   rate_limits {
     max_concurrent_dispatches = 2
     max_dispatches_per_second = 0.2
   }
+
   retry_config {
     max_attempts       = 20
     min_backoff        = "10s"
@@ -60,6 +84,7 @@ resource "google_cloud_tasks_queue" "pipeline" {
     max_doublings      = 4
     max_retry_duration = "3600s"
   }
+
   depends_on = [google_project_service.apis]
 }
 
@@ -68,6 +93,7 @@ data "google_secret_manager_secret" "runtime" {
   project   = var.project_id
   secret_id = each.value
 }
+
 resource "google_secret_manager_secret_iam_member" "runtime_accessor" {
   for_each  = data.google_secret_manager_secret.runtime
   project   = var.project_id
@@ -75,34 +101,44 @@ resource "google_secret_manager_secret_iam_member" "runtime_accessor" {
   role      = "roles/secretmanager.secretAccessor"
   member    = "serviceAccount:${google_service_account.runtime.email}"
 }
+
 resource "google_project_iam_member" "runtime_vertex" {
+  count   = var.enable_live_automation ? 1 : 0
   project = var.project_id
   role    = "roles/aiplatform.user"
   member  = "serviceAccount:${google_service_account.runtime.email}"
 }
+
 resource "google_project_iam_member" "runtime_tasks" {
+  count   = var.enable_live_automation ? 1 : 0
   project = var.project_id
   role    = "roles/cloudtasks.enqueuer"
   member  = "serviceAccount:${google_service_account.runtime.email}"
 }
+
 resource "google_service_account_iam_member" "runtime_can_sign_task" {
+  count              = var.enable_live_automation ? 1 : 0
   service_account_id = google_service_account.task_callback.name
   role               = "roles/iam.serviceAccountUser"
   member             = "serviceAccount:${google_service_account.runtime.email}"
 }
+
 resource "google_service_account_iam_member" "tasks_agent_can_sign" {
+  count              = var.enable_live_automation ? 1 : 0
   service_account_id = google_service_account.task_callback.name
   role               = "roles/iam.serviceAccountTokenCreator"
   member             = "serviceAccount:service-${data.google_project.current.number}@gcp-sa-cloudtasks.iam.gserviceaccount.com"
 }
+
 resource "google_service_account_iam_member" "scheduler_agent_can_sign" {
+  count              = var.enable_live_automation ? 1 : 0
   service_account_id = google_service_account.scheduler.name
   role               = "roles/iam.serviceAccountTokenCreator"
   member             = "serviceAccount:service-${data.google_project.current.number}@gcp-sa-cloudscheduler.iam.gserviceaccount.com"
 }
 
 resource "google_cloud_run_v2_service" "api" {
-  count    = var.deploy_service ? 1 : 0
+  count    = var.deploy_api ? 1 : 0
   name     = var.service_name
   location = var.region
   ingress  = "INGRESS_TRAFFIC_ALL"
@@ -119,9 +155,11 @@ resource "google_cloud_run_v2_service" "api" {
 
     containers {
       image = var.image_uri
+
       ports {
         container_port = 8080
       }
+
       resources {
         limits = {
           cpu    = var.cloud_run_cpu
@@ -130,15 +168,20 @@ resource "google_cloud_run_v2_service" "api" {
       }
 
       env {
-
         name  = "APP_ENV"
-
         value = "production"
-
       }
       env {
         name  = "PORT"
         value = "8080"
+      }
+      env {
+        name  = "MONTHLY_BUDGET_INR"
+        value = "1000"
+      }
+      env {
+        name  = "ESTIMATED_INR_PER_GENERATED_SECOND"
+        value = "1.25"
       }
       env {
         name  = "PUBLISH_ENABLED"
@@ -148,12 +191,14 @@ resource "google_cloud_run_v2_service" "api" {
         name  = "DRY_RUN"
         value = tostring(!var.enable_public_publishing)
       }
+      env {
+        name  = "YOUTUBE_PRIVACY_STATUS"
+        value = var.youtube_privacy_status
+      }
 
       env {
-
         name  = "LLM_PROVIDER"
         value = var.enable_live_automation ? "vertex" : "stub"
-
       }
       env {
         name  = "VERTEX_PROJECT"
@@ -162,6 +207,10 @@ resource "google_cloud_run_v2_service" "api" {
       env {
         name  = "VERTEX_LOCATION"
         value = "global"
+      }
+      env {
+        name  = "VERTEX_TEXT_MODEL"
+        value = "gemini-3.8-flash"
       }
       env {
         name  = "TTS_PROVIDER"
@@ -177,10 +226,8 @@ resource "google_cloud_run_v2_service" "api" {
       }
 
       env {
-
         name  = "VIDEO_PROVIDER"
         value = var.enable_live_automation ? "replicate" : "stub"
-
       }
       env {
         name  = "REPLICATE_MODEL"
@@ -192,11 +239,8 @@ resource "google_cloud_run_v2_service" "api" {
       }
 
       env {
-
         name  = "OBJECT_STORAGE_ENDPOINT"
-
         value = var.r2_endpoint
-
       }
       env {
         name  = "OBJECT_STORAGE_BUCKET"
@@ -216,11 +260,8 @@ resource "google_cloud_run_v2_service" "api" {
       }
 
       env {
-
         name  = "CLOUD_TASKS_ENABLED"
-
         value = tostring(var.enable_live_automation)
-
       }
       env {
         name  = "CLOUD_TASKS_PROJECT"
@@ -248,11 +289,8 @@ resource "google_cloud_run_v2_service" "api" {
       }
 
       env {
-
         name  = "CLOUD_SCHEDULER_ENABLED"
-
         value = tostring(var.enable_live_automation)
-
       }
       env {
         name  = "CLOUD_SCHEDULER_SERVICE_ACCOUNT_EMAIL"
@@ -263,10 +301,16 @@ resource "google_cloud_run_v2_service" "api" {
         value = var.service_base_url
       }
 
+      env {
+        name  = "META_GRAPH_API_VERSION"
+        value = "v27.0"
+      }
+
       dynamic "env" {
         for_each = var.secret_env_bindings
         content {
           name = env.key
+
           value_source {
             secret_key_ref {
               secret  = env.value
@@ -281,24 +325,34 @@ resource "google_cloud_run_v2_service" "api" {
   lifecycle {
     precondition {
       condition = (
-        !var.deploy_service || (
-          contains(keys(var.secret_env_bindings), "API_BEARER_TOKEN") &&
-          contains(keys(var.secret_env_bindings), "DATABASE_URL") &&
-          length(trimspace(var.image_uri)) > 0
-        )
-      ) && (
+        length(trimspace(var.image_uri)) > 0 &&
+        contains(keys(var.secret_env_bindings), "API_BEARER_TOKEN") &&
+        contains(keys(var.secret_env_bindings), "DATABASE_URL")
+      )
+      error_message = "API deployment requires a pushed image plus API_BEARER_TOKEN and DATABASE_URL Secret Manager bindings."
+    }
+
+    precondition {
+      condition = (
         !var.enable_live_automation || (
-          var.deploy_service &&
           length(trimspace(var.service_base_url)) > 0 &&
           startswith(var.aanya_reference_object_uri, "s3://") &&
-          contains(keys(var.secret_env_bindings), "REPLICATE_API_TOKEN") &&
-          contains(keys(var.secret_env_bindings), "OBJECT_STORAGE_ACCESS_KEY") &&
-          contains(keys(var.secret_env_bindings), "OBJECT_STORAGE_SECRET_KEY")
+          length(trimspace(var.r2_endpoint)) > 0 &&
+          alltrue([for key in local.live_secret_names : contains(keys(var.secret_env_bindings), key)])
         )
-      ) && (
-        !var.enable_public_publishing || var.enable_live_automation
       )
-      error_message = "API deployment requires the image, API token and database secrets. Live automation additionally needs service URL, Aanya's R2 reference, Replicate and R2 secrets. Public publishing requires live automation."
+      error_message = "Live automation requires the Cloud Run URL, Aanya R2 reference URI, R2 endpoint, Replicate token and R2 access/secret keys."
+    }
+
+    precondition {
+      condition = (
+        !var.enable_public_publishing || (
+          var.enable_live_automation &&
+          !var.enable_public_publishing == false &&
+          alltrue([for key in local.publishing_secret_names : contains(keys(var.secret_env_bindings), key)])
+        )
+      )
+      error_message = "Public publishing requires live automation and Meta + YouTube publisher credentials in Secret Manager."
     }
   }
 
@@ -314,18 +368,19 @@ resource "google_cloud_run_v2_service" "api" {
 }
 
 resource "google_cloud_run_v2_service_iam_member" "task_invoker" {
-  count    = var.deploy_service ? 1 : 0
+  count    = var.deploy_api ? 1 : 0
   project  = var.project_id
   location = var.region
-  name     = var.service_name
+  name     = google_cloud_run_v2_service.api[0].name
   role     = "roles/run.invoker"
   member   = "serviceAccount:${google_service_account.task_callback.email}"
 }
+
 resource "google_cloud_run_v2_service_iam_member" "scheduler_invoker" {
-  count    = var.deploy_service ? 1 : 0
+  count    = var.enable_live_automation ? 1 : 0
   project  = var.project_id
   location = var.region
-  name     = var.service_name
+  name     = google_cloud_run_v2_service.api[0].name
   role     = "roles/run.invoker"
   member   = "serviceAccount:${google_service_account.scheduler.email}"
 }
@@ -341,11 +396,13 @@ resource "google_cloud_scheduler_job" "daily" {
 
   http_target {
     http_method = "POST"
-    uri         = "${var.service_base_url}/internal/scheduler/daily-content"
+    uri         = "${google_cloud_run_v2_service.api[0].uri}/internal/scheduler/daily-content"
+
     oidc_token {
       service_account_email = google_service_account.scheduler.email
       audience              = var.service_base_url
     }
   }
+
   depends_on = [google_cloud_run_v2_service_iam_member.scheduler_invoker]
 }
