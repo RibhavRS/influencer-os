@@ -102,6 +102,7 @@ resource "google_service_account_iam_member" "scheduler_agent_can_sign" {
 }
 
 resource "google_cloud_run_v2_service" "api" {
+  count    = var.deploy_service ? 1 : 0
   name     = var.service_name
   location = var.region
   ingress  = "INGRESS_TRAFFIC_ALL"
@@ -280,18 +281,24 @@ resource "google_cloud_run_v2_service" "api" {
   lifecycle {
     precondition {
       condition = (
-        contains(keys(var.secret_env_bindings), "API_BEARER_TOKEN") &&
-        contains(keys(var.secret_env_bindings), "DATABASE_URL")
+        !var.deploy_service || (
+          contains(keys(var.secret_env_bindings), "API_BEARER_TOKEN") &&
+          contains(keys(var.secret_env_bindings), "DATABASE_URL") &&
+          length(trimspace(var.image_uri)) > 0
+        )
       ) && (
         !var.enable_live_automation || (
+          var.deploy_service &&
           length(trimspace(var.service_base_url)) > 0 &&
           startswith(var.aanya_reference_object_uri, "s3://") &&
           contains(keys(var.secret_env_bindings), "REPLICATE_API_TOKEN") &&
           contains(keys(var.secret_env_bindings), "OBJECT_STORAGE_ACCESS_KEY") &&
           contains(keys(var.secret_env_bindings), "OBJECT_STORAGE_SECRET_KEY")
         )
+      ) && (
+        !var.enable_public_publishing || var.enable_live_automation
       )
-      error_message = "Always provide API_BEARER_TOKEN and DATABASE_URL secrets. Live automation also requires the Cloud Run URL, Aanya R2 reference URI, Replicate token and R2 access/secret keys."
+      error_message = "API deployment requires the image, API token and database secrets. Live automation additionally needs service URL, Aanya's R2 reference, Replicate and R2 secrets. Public publishing requires live automation."
     }
   }
 
@@ -307,16 +314,18 @@ resource "google_cloud_run_v2_service" "api" {
 }
 
 resource "google_cloud_run_v2_service_iam_member" "task_invoker" {
+  count    = var.deploy_service ? 1 : 0
   project  = var.project_id
   location = var.region
-  name     = google_cloud_run_v2_service.api.name
+  name     = var.service_name
   role     = "roles/run.invoker"
   member   = "serviceAccount:${google_service_account.task_callback.email}"
 }
 resource "google_cloud_run_v2_service_iam_member" "scheduler_invoker" {
+  count    = var.deploy_service ? 1 : 0
   project  = var.project_id
   location = var.region
-  name     = google_cloud_run_v2_service.api.name
+  name     = var.service_name
   role     = "roles/run.invoker"
   member   = "serviceAccount:${google_service_account.scheduler.email}"
 }
@@ -332,7 +341,7 @@ resource "google_cloud_scheduler_job" "daily" {
 
   http_target {
     http_method = "POST"
-    uri         = "${google_cloud_run_v2_service.api.uri}/internal/scheduler/daily-content"
+    uri         = "${var.service_base_url}/internal/scheduler/daily-content"
     oidc_token {
       service_account_email = google_service_account.scheduler.email
       audience              = var.service_base_url
