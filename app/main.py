@@ -1,6 +1,7 @@
 import asyncio
 import json
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, HTTPException
@@ -12,6 +13,7 @@ from app.cloud_tasks import CloudTaskDispatcher
 from app.db import Base, engine, get_db
 from app.models import ContentJob, JobStatus
 from app.providers import ContentProviderError, get_content_provider
+from app.vertex_content_provider import VertexContentProvider
 from app.schemas import IdeaRequest, JobCreate, VideoGenerateRequest, VideoPollTask
 from app.security import require_cloud_task_identity, require_token
 from app.storage import ObjectStorage, ObjectStorageNotConfigured
@@ -19,7 +21,15 @@ from app.video_providers import ReplicateVideoProvider
 
 Base.metadata.create_all(bind=engine)
 app = FastAPI(title="InfluencerOS API", version="0.6.0")
-content_provider = get_content_provider()
+if settings.llm_provider == "vertex":
+    content_provider = VertexContentProvider(
+        project=settings.vertex_project,
+        location=settings.vertex_location,
+        model=settings.vertex_text_model,
+        max_output_tokens=settings.llm_max_output_tokens,
+    )
+else:
+    content_provider = get_content_provider()
 
 def get_cloud_task_dispatcher():
     if not settings.cloud_tasks_enabled:
@@ -82,6 +92,116 @@ async def generate_daily_ideas(payload: IdeaRequest):
         "count": len(ideas),
         "trend_research_included": False,
         "note": "Ideas are AI-generated from Aanya's content pillars and supplied context; no live trend feed was queried.",
+    }
+
+
+@app.post("/v1/daily/run", dependencies=[Depends(require_token)])
+async def run_daily_content(db: Session = Depends(get_db)):
+    """Idempotent India-time daily content run: reserve, ideate, script."""
+    run_date = datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat()
+    idempotency_key = f"aanya-daily-{run_date}"
+    placeholder = f"PENDING_DAILY_IDEA:{run_date}"
+
+    existing = db.scalar(
+        select(ContentJob).where(ContentJob.idempotency_key == idempotency_key)
+    )
+    if existing and existing.script:
+        package = _script_package(existing.script)
+        return {
+            "id": existing.id,
+            "status": existing.status.value,
+            "duplicate": True,
+            "idea": existing.idea,
+            "script_package": package,
+            "trend_research_included": False,
+            "next": "video_generation",
+        }
+
+    if existing:
+        job = existing
+    else:
+        created = await create_job(
+            JobCreate(
+                idea=placeholder,
+                idempotency_key=idempotency_key,
+                estimated_generation_seconds=5,
+            ),
+            db,
+        )
+        job = db.get(ContentJob, created["id"])
+        if job is None:
+            raise HTTPException(status_code=500, detail="Daily content job was not persisted.")
+
+    # A pending placeholder means ideation failed or has not yet run. Reuse the
+    # same reserved job on retries rather than creating another daily reservation.
+    if job.idea.startswith("PENDING_DAILY_IDEA:"):
+        recent_rows = db.scalars(
+            select(ContentJob.idea)
+            .where(ContentJob.id != job.id)
+            .order_by(ContentJob.created_at.desc())
+            .limit(20)
+        ).all()
+        recent_titles = []
+        for raw_idea in recent_rows:
+            try:
+                parsed = json.loads(raw_idea)
+                recent_titles.append(parsed.get("title", raw_idea) if isinstance(parsed, dict) else raw_idea)
+            except (TypeError, json.JSONDecodeError):
+                recent_titles.append(raw_idea)
+        context = (
+            "Aanya's brand: warm, relatable lifestyle diary. "
+            "Preferred pillars: cafes, everyday routines, fashion, low-key travel, personality-led mini-vlogs. "
+            "Recent topics to avoid: " + "; ".join(recent_titles)
+        )
+        try:
+            ideas = await content_provider.generate_ideas(context, count=5)
+        except ContentProviderError as exc:
+            job.error = f"Ideation failed: {str(exc)[:500]}"
+            db.commit()
+            raise HTTPException(status_code=502, detail=job.error) from exc
+        if not ideas:
+            job.error = "Ideation returned no usable ideas."
+            db.commit()
+            raise HTTPException(status_code=502, detail=job.error)
+
+        selected = ideas[0]
+        job.idea = json.dumps(selected, ensure_ascii=False)
+        receipts = dict(job.publish_receipts or {})
+        receipts["content_plan"] = {
+            "run_date": run_date,
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "candidate_ideas": ideas,
+            "selected_idea": selected,
+            "trend_research_included": False,
+            "selection_policy": "first provider-ranked idea",
+        }
+        job.publish_receipts = receipts
+        job.error = None
+        db.commit()
+
+    if not job.script:
+        try:
+            script_package = await content_provider.create_script(job.idea)
+        except ContentProviderError as exc:
+            job.error = f"Script generation failed: {str(exc)[:500]}"
+            db.commit()
+            raise HTTPException(status_code=502, detail=job.error) from exc
+        job.script = json.dumps(script_package, ensure_ascii=False)
+        job.status = JobStatus.SCRIPTED
+        job.error = None
+        db.commit()
+    else:
+        script_package = _script_package(job.script)
+
+    return {
+        "id": job.id,
+        "status": job.status.value,
+        "duplicate": False,
+        "idea": job.idea,
+        "script_package": script_package,
+        "estimated_generation_reserve_inr": job.estimated_cost_inr,
+        "trend_research_included": False,
+        "next": "video_generation",
     }
 
 
