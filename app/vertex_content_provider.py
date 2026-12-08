@@ -149,3 +149,100 @@ class VertexContentProvider(GeminiContentProvider):
         if not isinstance(decoded, dict):
             raise ContentProviderError("Vertex AI JSON response was not an object.")
         return decoded
+
+    async def generate_audio(
+        self,
+        text: str,
+        model: str,
+        voice: str = "Zephyr",
+        style: str = "Warm, friendly, natural Indian English lifestyle storyteller.",
+    ) -> bytes:
+        """Synthesize exact text to a WAV file using Vertex Gemini 3.8 Flash TTS."""
+        import base64
+        import io
+        import wave
+
+        if not text or not text.strip():
+            raise ValueError("TTS text cannot be empty.")
+        if not model.startswith("gemini-3.8-") or not model.endswith("-tts"):
+            raise ValueError("Vertex TTS must use a Gemini 3.8 TTS model.")
+        if not voice or len(voice) > 80:
+            raise ValueError("TTS voice is invalid.")
+
+        host = (
+            "https://aiplatform.googleapis.com"
+            if self.vertex_location == "global"
+            else f"https://aiplatform.{self.vertex_location}.rep.googleapis.com"
+        )
+        url = (
+            f"{host}/v1/projects/{self.vertex_project}/locations/{self.vertex_location}"
+            f"/publishers/google/models/{model}:generateContent"
+        )
+        request_body = {
+            "contents": [{
+                "role": "user",
+                "parts": [{
+                    "text": text.strip(),
+                    "speechMetadata": {"style": style},
+                }],
+            }],
+            "generationConfig": {
+                "responseModalities": ["AUDIO"],
+                "speechConfig": {"voiceConfig": {"voice": voice}},
+            },
+        }
+
+        async def send(client: httpx.AsyncClient):
+            return await client.post(
+                url,
+                headers=await self._headers(),
+                json=request_body,
+                timeout=120.0,
+            )
+
+        try:
+            if self.client:
+                response = await send(self.client)
+            else:
+                async with httpx.AsyncClient() as client:
+                    response = await send(client)
+            response.raise_for_status()
+            data = response.json()
+        except ContentProviderError:
+            raise
+        except httpx.HTTPStatusError as exc:
+            raise ContentProviderError(
+                f"Vertex TTS failed (HTTP {exc.response.status_code})."
+            ) from exc
+        except (httpx.HTTPError, ValueError) as exc:
+            raise ContentProviderError(f"Vertex TTS request failed: {str(exc)[:500]}") from exc
+
+        candidates = data.get("candidates", [])
+        if not candidates:
+            raise ContentProviderError("Vertex TTS returned no candidate.")
+        parts = candidates[0].get("content", {}).get("parts", [])
+        audio_part = next(
+            (part.get("inlineData") for part in parts
+             if isinstance(part, dict) and isinstance(part.get("inlineData"), dict)),
+            None,
+        )
+        if not audio_part or not audio_part.get("data"):
+            raise ContentProviderError("Vertex TTS response contained no audio data.")
+        try:
+            audio = base64.b64decode(audio_part["data"], validate=True)
+        except (ValueError, TypeError) as exc:
+            raise ContentProviderError("Vertex TTS returned invalid base64 audio.") from exc
+        # Gemini 3.8 Flash TTS unary GenerateContent returns a complete WAV (PCM,
+        # 24 kHz mono). Do not wrap it again: validate the RIFF header and stream.
+        if not audio.startswith(b"RIFF") or b"WAVE" not in audio[:16]:
+            raise ContentProviderError("Vertex Gemini 3.8 TTS response was not a complete WAV file.")
+        try:
+            with wave.open(io.BytesIO(audio), "rb") as wav_file:
+                if wav_file.getnchannels() != 1 or wav_file.getsampwidth() != 2 or wav_file.getframerate() != 24000:
+                    raise ContentProviderError("Vertex TTS WAV must be mono 16-bit PCM at 24 kHz.")
+                if wav_file.getnframes() <= 0:
+                    raise ContentProviderError("Vertex TTS WAV contains no audio frames.")
+        except wave.Error as exc:
+            raise ContentProviderError("Vertex TTS returned an unreadable WAV file.") from exc
+        return audio
+
