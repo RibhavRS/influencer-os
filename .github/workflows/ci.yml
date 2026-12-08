@@ -29,8 +29,8 @@ jobs:
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: "1.9.8"
-      - name: Format Terraform
-        run: terraform fmt -recursive infra/gcp
+      - name: Check Terraform formatting
+        run: terraform fmt -check -recursive infra/gcp
       - name: Initialize providers (no backend, no cloud credentials)
         run: terraform -chdir=infra/gcp init -backend=false
       - name: Validate GCP infrastructure
