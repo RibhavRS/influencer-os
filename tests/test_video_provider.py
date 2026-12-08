@@ -15,6 +15,7 @@ def test_replicate_submit_and_poll():
         if request.method == "POST":
             body = json.loads(request.content)
             assert body["input"]["resolution"] == "480p"
+            assert body["input"]["duration"] == 5
             assert body["input"]["image"].startswith("https://")
             return httpx.Response(201, json={
                 "id": "pred-123",
@@ -36,11 +37,13 @@ def test_replicate_submit_and_poll():
             submitted = await provider.submit(
                 "Aanya smiles in a quiet cafe, gentle handheld camera movement",
                 "https://cdn.example.com/aanya-reference.jpg",
+                duration_seconds=5,
             )
             result = await provider.poll(submitted["poll_url"])
             return submitted, result
 
     submitted, result = asyncio.run(run())
+    assert submitted["model"] == "alibaba/wan-3"
     assert submitted["prediction_id"] == "pred-123"
     assert submitted["status"] == "starting"
     assert result["status"] == "succeeded"
@@ -58,3 +61,9 @@ def test_replicate_rejects_untrusted_poll_url():
     provider = ReplicateVideoProvider("r8_test_token_123456")
     with pytest.raises(ValueError):
         asyncio.run(provider.poll("https://attacker.example/prediction"))
+
+
+def test_replicate_rejects_duration_out_of_range():
+    provider = ReplicateVideoProvider("r8_test_token_123456")
+    with pytest.raises(ValueError):
+        asyncio.run(provider.submit("Aanya", "https://cdn.example.com/ref.jpg", 31))
