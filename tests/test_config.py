@@ -27,6 +27,10 @@ def secure_production_settings(**overrides):
         "cloud_tasks_queue": "video-polls",
         "cloud_tasks_base_url": "https://api.example.run.app",
         "cloud_tasks_service_account_email": "tasks@influencer-test.iam.gserviceaccount.com",
+        "cloud_scheduler_enabled": True,
+        "cloud_scheduler_service_account_email": "scheduler@influencer-test.iam.gserviceaccount.com",
+        "cloud_scheduler_audience": "https://api.example.run.app",
+        "aanya_reference_object_uri": "s3://influenceros/aanya/references/aanya-master.jpg",
     }
     values.update(overrides)
     return Settings(_env_file=None, **values)
@@ -48,7 +52,7 @@ def test_production_requires_private_storage():
 
 
 def test_production_requires_cloud_tasks_for_unattended_video():
-    with pytest.raises(ValidationError):
+    with pytest.raises(ValidationError, match="Cloud Tasks"):
         secure_production_settings(cloud_tasks_enabled=False)
 
 
@@ -57,3 +61,4 @@ def test_production_accepts_all_required_cloud_integrations():
     assert value.app_env == "production"
     assert value.tts_voice == "Zephyr"
     assert value.replicate_resolution == "480p"
+    assert value.cloud_scheduler_enabled is True
