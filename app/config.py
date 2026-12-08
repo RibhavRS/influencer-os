@@ -8,8 +8,7 @@ class Settings(BaseSettings):
     api_bearer_token: str = "dev-only-change-me"
     monthly_budget_inr: float = 1000
 
-    # Wan 2.2 I2V Fast 480p costs about $0.05 per output clip.
-    # The API job estimate reserves INR 6.25 for one clip (5s x INR 1.25/s).
+    # Conservative reserve for one 5-second Wan 2.2 I2V Fast 480p clip.
     estimated_inr_per_generated_second: float = 1.25
 
     publish_enabled: bool = False
@@ -62,7 +61,7 @@ class Settings(BaseSettings):
                     self.object_storage_access_key,
                     self.object_storage_secret_key,
                 )):
-                    raise ValueError("Private R2/S3 storage credentials are required for video generation.")
+                    raise ValueError("Private R2/S3 storage is required when VIDEO_PROVIDER=replicate.")
         return self
 
 
