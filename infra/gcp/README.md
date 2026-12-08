@@ -122,7 +122,28 @@ secret_env_bindings = {
 
 Review the plan and apply. Vertex/Replicate and Cloud Tasks become active, but the Scheduler remains off and no platform publishing is allowed.
 
-Run one controlled end-to-end job from Cloud Shell using the API bearer secret from Secret Manager and your optional Cloud Run invoker identity. Verify a single five-second generation, private R2 handoff, Zephyr narration, audio-timed captions, original procedural music, FFmpeg render receipt and QC result.
+For a one-off end-to-end smoke test, temporarily allow your Google identity to impersonate the dedicated Scheduler service account by setting this variable in `terraform.tfvars`:
+
+```hcl
+scheduler_test_impersonator_member = "user:YOUR_GOOGLE_ACCOUNT_EMAIL"
+```
+
+Apply the change, then from Cloud Shell run:
+
+```bash
+SCHEDULER_SA="$(terraform output -raw scheduler_service_account_email)"
+SERVICE_URL="$(terraform output -raw cloud_run_service_url)"
+TOKEN="$(gcloud auth print-identity-token \
+  --impersonate-service-account="$SCHEDULER_SA" \
+  --audiences="$SERVICE_URL")"
+
+curl --fail-with-body -X POST \
+  "$SERVICE_URL/internal/scheduler/daily-content" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json"
+```
+
+This triggers one daily job through the same OIDC identity check used by Cloud Scheduler, without creating a recurring schedule. It can incur one five-second Replicate generation charge plus small Vertex/TTS usage. Verify the private R2 handoff, Zephyr narration, timed captions, original procedural music, FFmpeg render receipt and QC result. After the smoke test, remove `scheduler_test_impersonator_member` from `terraform.tfvars`, plan and apply to revoke the temporary impersonation grant.
 
 ## Stage 3 — one controlled publishing test
 
