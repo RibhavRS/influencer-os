@@ -49,7 +49,7 @@ def test_instagram_reel_lifecycle_applies_ai_label():
     published, permalink = asyncio.run(run())
     assert published["media_id"] == "654321"
     assert permalink["permalink"] == "https://www.instagram.com/reel/abc123/"
-    assert len(calls) == 4
+    assert len(calls) == 5
 
 
 def test_instagram_will_not_publish_unready_container():
