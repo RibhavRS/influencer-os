@@ -1,6 +1,6 @@
 output "cloud_run_service_url" {
   description = "HTTPS URL of the deployed InfluencerOS API."
-  value       = google_cloud_run_v2_service.api.uri
+  value       = try(google_cloud_run_v2_service.api[0].uri, null)
 }
 
 output "artifact_registry_repository" {
