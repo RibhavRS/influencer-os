@@ -99,6 +99,22 @@ async def publish_qc_approved_job(
     render = receipts.get("render") or {}
     if render.get("status") != "qc_passed" or not render.get("final_video_uri"):
         raise ValueError("Publishing requires a QC-passed final master stored in private R2.")
+    if render.get("captions_burned_in") is not True:
+        raise ValueError("Publishing blocked: the QC receipt does not prove captions are burned into the final video.")
+    if int(render.get("caption_cue_count") or 0) < 1:
+        raise ValueError("Publishing blocked: the final video has no verified caption cues.")
+    if render.get("music_licence_validated") is not True:
+        raise ValueError("Publishing blocked: the render receipt does not confirm music licence validation.")
+
+    music = receipts.get("music_license") or {}
+    permitted = {str(value).lower() for value in (music.get("permitted_platforms") or [])}
+    required_platforms = {"instagram", "youtube"}
+    if not required_platforms.issubset(permitted):
+        raise ValueError("Publishing blocked: the music licence does not explicitly cover Instagram and YouTube.")
+    if music.get("commercial_use_allowed") is not True:
+        raise ValueError("Publishing blocked: the music licence does not explicitly permit commercial use.")
+    if not str(music.get("evidence_uri") or "").startswith("s3://"):
+        raise ValueError("Publishing blocked: private music licence evidence is missing.")
     package = _package(job.script)
     if not package:
         raise ValueError("The job has no structured script package.")
