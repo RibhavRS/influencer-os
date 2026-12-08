@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     video_provider: str = "stub"
     video_provider_api_key: str = ""
     video_provider_model: str = ""
+    video_provider_input_template_json: str = ""
     replicate_api_token: str = ""
     replicate_model: str = "wan-video/wan-2.2-i2v-fast"
     replicate_resolution: str = "480p"
