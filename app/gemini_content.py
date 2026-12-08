@@ -76,17 +76,23 @@ class GeminiContentProvider:
     async def create_ideas(self, recent_topics: list[str] | None = None) -> list[dict[str, str]]:
         recent = recent_topics or []
         schema = {
-            "type": "ARRAY",
-            "items": {
-                "type": "OBJECT",
-                "properties": {
-                    "idea": {"type": "STRING"},
-                    "hook": {"type": "STRING"},
-                    "format": {"type": "STRING"},
-                    "reason": {"type": "STRING"},
-                },
-                "required": ["idea", "hook", "format", "reason"],
+            "type": "OBJECT",
+            "properties": {
+                "ideas": {
+                    "type": "ARRAY",
+                    "items": {
+                        "type": "OBJECT",
+                        "properties": {
+                            "idea": {"type": "STRING"},
+                            "hook": {"type": "STRING"},
+                            "format": {"type": "STRING"},
+                            "reason": {"type": "STRING"},
+                        },
+                        "required": ["idea", "hook", "format", "reason"],
+                    },
+                }
             },
+            "required": ["ideas"],
         }
         prompt = (
             "Act as the creative producer for Aanya Sharma, a fictional AI-generated "
@@ -98,12 +104,10 @@ class GeminiContentProvider:
             "Make each hook compelling in the first two seconds. Do not repeat these recent "
             f"topics: {json.dumps(recent)}. Return only the requested structured JSON array."
         )
-        # The schema root is an ARRAY; unwrap the provider's array before validation.
         result = await self._generate_json(prompt, schema)
-        if isinstance(result, list):
-            ideas = result
-        else:
-            raise GeminiContentError("Gemini ideas response must be a JSON array.")
+        ideas = result.get("ideas")
+        if not isinstance(ideas, list):
+            raise GeminiContentError("Gemini ideas response must include an ideas array.")
         if len(ideas) != 5 or not all(
             isinstance(item, dict) and all(isinstance(item.get(k), str) for k in
                                            ("idea", "hook", "format", "reason"))
