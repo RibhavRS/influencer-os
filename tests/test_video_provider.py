@@ -14,11 +14,12 @@ def test_replicate_submit_and_poll():
         seen.append(request)
         if request.method == "POST":
             body = json.loads(request.content)
-            video_input = body["input"]
-            assert video_input["resolution"] == "480p"
-            assert video_input["aspect_ratio"] == "9:16"
-            assert video_input["num_frames"] == 81
-            assert video_input["image"].startswith("https://")
+            assert request.url.path == "/v1/models/wan-video/wan-2.2-i2v-fast/predictions"
+            assert body["input"]["resolution"] == "480p"
+            assert body["input"]["num_frames"] == 81
+            assert body["input"]["frames_per_second"] == 16
+            assert body["input"]["aspect_ratio"] == "9:16"
+            assert body["input"]["image"].startswith("https://")
             return httpx.Response(201, json={
                 "id": "pred-123",
                 "status": "starting",
@@ -48,6 +49,7 @@ def test_replicate_submit_and_poll():
     assert submitted["model"] == "wan-video/wan-2.2-i2v-fast"
     assert submitted["prediction_id"] == "pred-123"
     assert submitted["status"] == "starting"
+    assert submitted["num_frames"] == 81
     assert result["status"] == "succeeded"
     assert result["output_url"] == "https://replicate.delivery/output.mp4"
     assert len(seen) == 2
@@ -56,7 +58,7 @@ def test_replicate_submit_and_poll():
 def test_replicate_rejects_non_https_reference():
     provider = ReplicateVideoProvider("r8_test_token_123456")
     with pytest.raises(ValueError):
-        asyncio.run(provider.submit("Aanya in a cafe", "http://example.com/ref.jpg", 81))
+        asyncio.run(provider.submit("Aanya in a cafe", "http://example.com/ref.jpg"))
 
 
 def test_replicate_rejects_untrusted_poll_url():
@@ -68,4 +70,8 @@ def test_replicate_rejects_untrusted_poll_url():
 def test_replicate_rejects_frame_count_out_of_range():
     provider = ReplicateVideoProvider("r8_test_token_123456")
     with pytest.raises(ValueError):
-        asyncio.run(provider.submit("Aanya in a cafe", "https://cdn.example.com/ref.jpg", 122))
+        asyncio.run(provider.submit(
+            "Aanya in a cafe",
+            "https://cdn.example.com/ref.jpg",
+            num_frames=122,
+        ))
